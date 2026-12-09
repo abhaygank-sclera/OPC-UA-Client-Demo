@@ -1,0 +1,9 @@
+**/target/
+security/
+data/
+.git/
+.idea/
+.mvn/
+mvnw
+mvnw.cmd
+*.md

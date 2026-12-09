@@ -1,0 +1,1557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>OPC UA Client View</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11, 11, 11, .10);
+    --series: #257de0; --track: rgba(37, 125, 224, .16); --flash: rgba(37, 125, 224, .10);
+    --hover: rgba(11, 11, 11, .045); --selected: rgba(37, 125, 224, .08);
+    --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+    --success-text: #006c10;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255, 255, 255, .10);
+      --series: #338ced; --track: rgba(51, 140, 237, .22); --flash: rgba(51, 140, 237, .16);
+      --hover: rgba(255, 255, 255, .05); --selected: rgba(51, 140, 237, .12);
+      --success-text: #53c556;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 var(--sans); background: var(--page); color: var(--ink); }
+  a { color: var(--series); }
+  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
+    padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  header h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  header .endpoint { color: var(--ink-2); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+  nav { display: flex; gap: 14px; font-size: 13px; }
+  nav a { text-decoration: none; }
+  nav a[aria-current] { color: var(--ink); font-weight: 600; }
+  .spacer { flex: 1; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 7px; border: 1px solid var(--border);
+    border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .stream { font-size: 12px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
+  main { max-width: 1480px; margin: 0 auto; padding: 18px 24px 32px; display: grid; gap: 16px; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .row.wide-left { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+  .stack { display: grid; gap: 16px; align-content: start; min-width: 0; }
+  @media (max-width: 1050px) { .row, .row.wide-left { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+  .card > h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0; padding: 12px 16px 10px;
+    font-size: 14px; font-weight: 600; }
+  .card > h2 .sub { font-weight: 400; font-size: 12px; color: var(--ink-2); }
+  .card .body { padding: 0 16px 14px; }
+  .note { font-size: 12px; color: var(--ink-2); margin: 0 0 10px; }
+  button, select, input { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+  button { cursor: pointer; }
+  button:hover { background: var(--hover); }
+  button.primary { background: var(--series); border-color: var(--series); color: #fff; }
+  button:disabled { opacity: .55; cursor: default; }
+  input[type=search] { min-width: 200px; }
+  :focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
+
+  /* stat tiles */
+  .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 1200px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 700px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
+  .tile { padding: 12px 16px 14px; }
+  .tile .label { font-size: 13px; color: var(--ink-2); }
+  .tile .value { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 26px; font-weight: 600; line-height: 1.25; }
+  .tile .value svg { width: 20px; height: 20px; flex: none; }
+  .tile .sub { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+  .meter { height: 6px; margin-top: 8px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .meter > div { height: 100%; width: 0; border-radius: 3px; background: var(--series); transition: width .3s linear; }
+
+  /* key/value lists */
+  dl.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 16px; margin: 0; font-size: 13px; }
+  dl.kv dt { color: var(--ink-2); }
+  dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .muted { color: var(--ink-2); }
+
+  /* tables */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+  th { font-size: 12px; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
+  th:first-child, td:first-child { padding-left: 16px; }
+  th:last-child, td:last-child { padding-right: 16px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .nowrap { white-space: nowrap; }
+  td.time { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tr.group td { padding-top: 12px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .changed { font-weight: 600; }
+  .tag { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px;
+    font-size: 11px; font-weight: 500; color: var(--ink-2); }
+  .tag.new { border-color: var(--good); color: var(--ink); }
+  .tag.updated { border-color: var(--ink-2); color: var(--ink); }
+  #items tbody tr { cursor: pointer; }
+  #items tbody tr:hover td { background: var(--hover); }
+  #items tbody tr.selected td { background: var(--selected); }
+  #items tbody tr.flash td.value-cell { animation: flash .9s ease-out; }
+  @keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+  .item-name { font-weight: 500; }
+  .item-path { display: block; font-size: 11px; color: var(--ink-2); }
+  .status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .status svg { width: 14px; height: 14px; flex: none; }
+  .status small { color: var(--ink-2); }
+
+  /* charts */
+  .chart { position: relative; }
+  .chart svg { display: block; overflow: visible; }
+  .chart svg:focus { outline: none; }
+  .chart svg:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; border-radius: 4px; }
+  .grid-line { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+  .axis-line { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; }
+  .tick { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .series-line { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .series-dot { fill: var(--series); stroke: var(--surface); stroke-width: 2; }
+  .crosshair { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; pointer-events: none; }
+  .hover-band { fill: var(--hover); }
+  .fill-good { fill: var(--good); } .fill-warning { fill: var(--warning); }
+  .fill-serious { fill: var(--serious); } .fill-critical { fill: var(--critical); }
+  .ring { stroke: var(--surface); stroke-width: 2; }
+  .tooltip { position: absolute; z-index: 3; pointer-events: none; min-width: 120px; padding: 7px 10px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); font-size: 12px; white-space: nowrap; }
+  .tooltip .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tooltip .row-line { display: flex; align-items: center; gap: 6px; }
+  .tooltip .row-line b { font-variant-numeric: tabular-nums; }
+  .tooltip .k { color: var(--ink-2); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--ink-2); margin: 0 0 6px; }
+  .legend .status { color: var(--ink-2); }
+  .legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .empty { padding: 18px 0; color: var(--ink-2); font-size: 13px; }
+  .spark { display: block; }
+
+  /* detail */
+  #detail[hidden] { display: none; }
+  .detail-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: 18px; padding: 0 16px 14px; }
+  @media (max-width: 1050px) { .detail-grid { grid-template-columns: minmax(0, 1fr); } }
+  .read-result { font-size: 12px; color: var(--ink-2); margin-top: 8px; min-height: 18px; overflow-wrap: anywhere; }
+
+  /* log */
+  .log { max-height: 340px; overflow: auto; border-top: 1px solid var(--grid); font-size: 12px; }
+  .log table td { padding-top: 4px; padding-bottom: 4px; vertical-align: top; }
+  .log td.msg { font-family: var(--mono); overflow-wrap: anywhere; }
+  .log td.msg .err { display: block; color: var(--ink-2); }
+  .log tr.WARN td, .log tr.ERROR td { background: var(--hover); }
+  .notice { font-size: 13px; padding: 4px 0 8px; }
+  .notice.error { display: flex; align-items: flex-start; gap: 6px; }
+  footer { max-width: 1480px; margin: 0 auto; padding: 0 24px 24px; font-size: 12px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>OPC UA client view</h1>
+  <span class="pill" id="state-pill">…</span>
+  <span class="endpoint" id="header-endpoint"></span>
+  <span class="spacer"></span>
+  <nav aria-label="Pages">
+    <a href="/client.html" aria-current="page">Client view</a>
+    <a href="/index.html">Sensors &amp; address space</a>
+    <a href="/swagger-ui.html">REST API</a>
+  </nav>
+  <span class="stream" id="stream">Live stream: connecting…</span>
+</header>
+
+<main>
+  <section class="tiles" aria-label="Key figures">
+    <div class="card tile">
+      <div class="label">Session</div>
+      <div class="value" id="t-session">…</div>
+      <div class="sub" id="t-session-sub"></div>
+    </div>
+    <div class="card tile">
+      <div class="label">Monitored items</div>
+      <div class="value" id="t-items">…</div>
+      <div class="sub" id="t-items-sub"></div>
+    </div>
+    <div class="card tile">
+      <div class="label">Data changes per second</div>
+      <div class="value" id="t-rate">…</div>
+      <div class="sub" id="t-rate-sub">average of the last 10 s</div>
+    </div>
+    <div class="card tile">
+      <div class="label">Last Publish response</div>
+      <div class="value" id="t-publish">…</div>
+      <div class="meter" role="meter" aria-label="Time since the last Publish response, relative to the stale threshold" aria-valuemin="0" aria-valuemax="100" id="t-publish-meter"><div></div></div>
+      <div class="sub" id="t-publish-sub"></div>
+    </div>
+    <div class="card tile">
+      <div class="label">Reconnects</div>
+      <div class="value" id="t-recovery">…</div>
+      <div class="sub" id="t-recovery-sub"></div>
+    </div>
+  </section>
+
+  <div class="row">
+    <section class="card" aria-labelledby="h-session">
+      <h2 id="h-session">Session <span class="sub">how this client is connected</span></h2>
+      <div class="body"><dl class="kv" id="session"></dl></div>
+    </section>
+    <section class="card" aria-labelledby="h-sub">
+      <h2 id="h-sub">Subscription <span class="sub">what the client asked for and what the server granted</span></h2>
+      <div class="table-wrap">
+        <table id="subscription">
+          <thead><tr><th>Parameter</th><th class="num">Requested</th><th class="num">Revised by server</th><th>Effect</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="row wide-left">
+    <section class="card" aria-labelledby="h-traffic">
+      <h2 id="h-traffic">Data changes received <span class="sub">per second, last 60 s, by quality</span></h2>
+      <div class="body">
+        <div class="legend" id="traffic-legend"></div>
+        <div class="chart" id="traffic"></div>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="h-quality">
+      <h2 id="h-quality">Readings by quality <span class="sub">since the client started (Micrometer opcua.readings)</span></h2>
+      <div class="body">
+        <div class="chart" id="quality-bar"></div>
+        <div class="legend" id="quality-legend" style="margin-top:10px"></div>
+        <p class="note" id="quality-note"></p>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="h-items">
+    <h2 id="h-items">Monitored items <span class="sub" id="items-sub"></span><span class="spacer"></span>
+      <input type="search" id="item-filter" placeholder="Filter by name or NodeId" aria-label="Filter monitored items"></h2>
+    <div class="table-wrap">
+      <table id="items">
+        <thead>
+          <tr>
+            <th>Item</th><th>NodeId</th><th>Monitoring</th>
+            <th class="num" title="Sampling interval granted by the server">Sampling</th>
+            <th class="num" title="Queue size granted by the server">Queue</th>
+            <th class="num">Value</th><th>Quality</th><th>Source time</th>
+            <th class="num" title="Time since this client received the last data change">Received</th>
+            <th class="num" title="Data changes received since this page was opened">Changes</th>
+            <th>Last 60 values</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="note" id="items-empty" style="padding:0 16px" hidden></p>
+  </section>
+
+  <section class="card" id="detail" aria-labelledby="h-detail" hidden>
+    <h2 id="h-detail"><span id="detail-title"></span> <span class="sub" id="detail-sub"></span><span class="spacer"></span>
+      <button id="detail-read" title="Send a one-off Read request for this node">Read now</button>
+      <button id="detail-close" aria-label="Close details">Close</button></h2>
+    <div class="detail-grid">
+      <div>
+        <p class="note">Value by client receive time. Hover or use the arrow keys for each reading.</p>
+        <div class="chart" id="detail-chart"></div>
+        <div class="read-result" id="detail-read-result"></div>
+      </div>
+      <dl class="kv" id="detail-meta"></dl>
+    </div>
+    <div class="table-wrap">
+      <table id="detail-readings">
+        <thead><tr><th>Received</th><th class="num">Value</th><th>Quality</th><th>Status code</th><th>Source time</th><th>Server time</th>
+          <th class="num" title="Client receive time minus server timestamp">Server → client</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="row">
+    <section class="card" aria-labelledby="h-endpoints">
+      <h2 id="h-endpoints">Server endpoints <span class="sub" id="endpoints-sub">GetEndpoints</span><span class="spacer"></span>
+        <button id="endpoints-refresh">Refresh</button></h2>
+      <div class="table-wrap">
+        <table id="endpoints">
+          <thead><tr><th>Security policy</th><th>Mode</th><th class="num">Level</th><th>User tokens</th><th>Used by this client</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="note" id="endpoints-note" style="padding:8px 16px 0"></p>
+    </section>
+    <div class="stack">
+      <section class="card" aria-labelledby="h-ns">
+        <h2 id="h-ns">Namespace array <span class="sub">read at session start</span></h2>
+        <div class="table-wrap">
+          <table id="namespaces">
+            <thead><tr><th class="num">Index</th><th>Namespace URI</th><th class="num">Monitored items</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="h-discovery">
+        <h2 id="h-discovery">Discovery <span class="sub" id="discovery-sub"></span><span class="spacer"></span>
+          <button class="primary" id="discovery-run">Run discovery</button></h2>
+        <div class="body">
+          <div class="notice" id="discovery-notice" hidden></div>
+          <dl class="kv" id="discovery"></dl>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="card" aria-labelledby="h-log">
+    <h2 id="h-log">Client log <span class="sub">INFO and above, live</span><span class="spacer"></span>
+      <select id="log-level" aria-label="Log level filter">
+        <option value="all">All levels</option>
+        <option value="warn">Warnings and errors</option>
+      </select></h2>
+    <div class="log" id="log-scroll">
+      <table id="log"><tbody></tbody></table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Data: <a href="/api/connection">/api/connection</a> · <a href="/api/sensors">/api/sensors</a> · <a href="/api/endpoints">/api/endpoints</a> ·
+  <a href="/api/discovery">/api/discovery</a> · <a href="/api/client-log">/api/client-log</a> · SSE /api/stream ·
+  <a href="/actuator/health">/actuator/health</a> · <a href="/actuator/metrics/opcua.readings">/actuator/metrics</a>
+</footer>
+
+<script>
+'use strict';
+
+/* ---------- helpers ---------- */
+const $ = (id) => document.getElementById(id);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const WINDOW_S = 60;            // traffic chart window
+const SPARK_POINTS = 60;
+const DETAIL_POINTS = 300;
+const LOG_LIMIT = 500;
+
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of children.flat()) {
+    if (c === undefined || c === null || c === false) continue;
+    e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return e;
+}
+
+function svg(tag, attrs = {}, ...children) {
+  const e = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) e.setAttribute(k, v);
+  children.flat().forEach(c => c && e.append(c));
+  return e;
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const status = body && body.opcUaStatus ? ` [${body.opcUaStatus.name}]` : '';
+    const err = new Error((body && body.message ? body.message : res.status + ' ' + res.statusText) + status);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+// Instants come with up to 9 fractional digits; Date only reliably parses 3.
+function parseTime(iso) {
+  if (!iso) return NaN;
+  return Date.parse(String(iso).replace(/(\.\d{3})\d+/, '$1'));
+}
+
+const nf = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
+const nf0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+const ARRAY_SHOWN = 8;          // array values: elements shown before "… N values"
+function fmtValue(v) {
+  if (v === null || v === undefined) return '—';
+  if (typeof v === 'number') return nf.format(v);
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (Array.isArray(v)) {
+    const shown = v.slice(0, ARRAY_SHOWN).map(fmtValue).join(', ');
+    return v.length > ARRAY_SHOWN ? `[${shown}, … ${nf0.format(v.length)} values]` : `[${shown}]`;
+  }
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+function fmtMs(ms) { return ms === null || ms === undefined ? '—' : nf.format(ms) + ' ms'; }
+function fmtSeconds(ms) { return nf.format(ms / 1000) + ' s'; }
+function pad(n, w = 2) { return String(n).padStart(w, '0'); }
+function fmtClock(t) {
+  const ms = typeof t === 'number' ? t : parseTime(t);
+  if (!Number.isFinite(ms)) return '—';
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+}
+function fmtClockShort(ms) {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+function fmtDateTime(iso) {
+  const ms = parseTime(iso);
+  if (!Number.isFinite(ms)) return '—';
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${fmtClock(ms)}`;
+}
+function fmtDuration(seconds) {
+  const s = Math.max(0, seconds);
+  if (s < 60) return nf1.format(s) + ' s';
+  if (s < 3600) return `${Math.floor(s / 60)} min ${pad(Math.floor(s % 60))} s`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ${pad(Math.floor((s % 3600) / 60))} min`;
+  return `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h`;
+}
+function ageText(iso) {
+  const ms = parseTime(iso);
+  return Number.isFinite(ms) ? fmtDuration((Date.now() - ms) / 1000) + ' ago' : '—';
+}
+
+/* ---------- status icons: color is never alone, every icon comes with a label ---------- */
+const ICONS = {
+  good: '<circle cx="8" cy="8" r="7" fill="var(--good)"/><path d="M4.7 8.3l2.1 2.1 4.5-4.7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  warning: '<path d="M8 1.2l7 13.3H1z" fill="var(--warning)" stroke-linejoin="round"/><path d="M8 6v4" stroke="#0b0b0b" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="12.3" r="1" fill="#0b0b0b"/>',
+  serious: '<path d="M8 .7L15.3 8 8 15.3.7 8z" fill="var(--serious)"/><path d="M8 4.6v4.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="11.2" r="1" fill="#fff"/>',
+  critical: '<path d="M5.1 1h5.8L15 5.1v5.8L10.9 15H5.1L1 10.9V5.1z" fill="var(--critical)"/><path d="M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>',
+  neutral: '<circle cx="8" cy="8" r="6" fill="none" stroke="var(--ink-2)" stroke-width="1.6"/>',
+};
+function statusIcon(kind) {
+  const s = svg('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': 'true' });
+  s.innerHTML = ICONS[kind] || ICONS.neutral;   // constant markup, never data
+  return s;
+}
+function statusLabel(kind, text, detail) {
+  return el('span', { class: 'status' }, statusIcon(kind), el('span', { text }), detail ? el('small', { text: detail }) : null);
+}
+const QUALITY = {
+  GOOD: { kind: 'good', label: 'Good' },
+  UNCERTAIN: { kind: 'warning', label: 'Uncertain' },
+  BAD: { kind: 'critical', label: 'Bad' },
+};
+function qualityLabel(q, statusCode) {
+  const info = QUALITY[q] || { kind: 'neutral', label: 'No value' };
+  const detail = statusCode && statusCode.name && statusCode.name !== 'Good' ? statusCode.name : null;
+  return statusLabel(info.kind, info.label, detail);
+}
+function connectionStatus(conn) {
+  if (!conn) return { kind: 'neutral', label: 'Unknown' };
+  const sub = conn.subscription;
+  switch (conn.state) {
+    case 'CONNECTED': return sub && sub.stale ? { kind: 'serious', label: 'Connected, data stale' } : { kind: 'good', label: 'Connected' };
+    case 'CONNECTING': return { kind: 'warning', label: 'Connecting' };
+    case 'RECONNECTING': return { kind: 'warning', label: 'Reconnecting' };
+    case 'DISCONNECTED': return { kind: 'critical', label: 'Disconnected' };
+    default: return { kind: 'neutral', label: conn.state };
+  }
+}
+
+/* ---------- state ---------- */
+const S = {
+  conn: null,
+  sensors: [],                 // SensorView[] sorted by name
+  items: new Map(),            // nodeId -> { sensor, latest, spark: [], changes, row, cells, dirty, flash }
+  selected: null,              // nodeId
+  detail: [],                  // readings of the selected item, oldest first
+  detailDirty: false,
+  buckets: new Map(),          // epoch second -> { GOOD, UNCERTAIN, BAD }
+  pageStart: Date.now(),
+  lastDataAt: NaN,             // receivedAt of the newest reading seen on the stream
+  log: [],                     // LogEntry[] sorted by seq
+  logSeqs: new Set(),
+  endpoints: null,
+  endpointsError: null,
+  discovery: null,
+  recent: new Map(),           // nodeId -> { kind: 'new' | 'updated', until: epoch ms }, from the SSE "sensors" event
+  lastSensorChange: null,      // the last SSE "sensors" payload, with the time it arrived
+  quality: null,
+  streamOpen: false,
+  snapshots: 0,
+  sensorsLoaded: false,
+  lastStreamEventAt: 0,
+};
+
+/* ---------- numeric scales ---------- */
+function niceStep(range, count) {
+  const raw = range / count;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+}
+function niceScale(lo, hi, count = 4, opts = {}) {
+  if (opts.zero) lo = Math.min(0, lo);
+  if (lo === hi) { const d = Math.abs(lo) * 0.1 || 1; lo -= d; hi += d; if (opts.zero) lo = Math.max(0, Math.min(0, lo)); }
+  let step = niceStep(hi - lo, count);
+  if (opts.integer) step = Math.max(1, Math.round(step));
+  const min = Math.floor(lo / step) * step;
+  const max = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let i = 0, v = min; v <= max + step / 2; i++, v = min + i * step) ticks.push(Number(v.toFixed(10)));
+  const decimals = Math.min(6, (String(Number(step.toFixed(10))).split('.')[1] || '').length);
+  const compact = Math.max(Math.abs(min), Math.abs(max)) >= 10000;
+  const fmt = compact
+    ? new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+    : new Intl.NumberFormat(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return { min, max, step, ticks, format: (v) => fmt.format(v) };
+}
+
+/* ---------- tooltip shared by the charts ---------- */
+function tooltipFor(host) {
+  const tip = el('div', { class: 'tooltip', role: 'status' });
+  tip.hidden = true;
+  host.append(tip);
+  return tip;
+}
+// Rebuilds the content only when `key` changes, so a refresh does not re-announce the same text.
+function setTooltip(host, tip, key, build, x, y) {
+  if (tip.dataset.key !== key) { tip.textContent = ''; build(tip); tip.dataset.key = key; }
+  tip.hidden = false;
+  const w = tip.offsetWidth, hostW = host.clientWidth;
+  let left = x + 14;
+  if (left + w > hostW) left = Math.max(0, x - w - 14);
+  tip.style.left = left + 'px';
+  tip.style.top = Math.max(0, y - 10) + 'px';
+}
+function hideTooltip(tip) { if (tip) { tip.hidden = true; tip.dataset.key = ''; } }
+
+/* ---------- traffic chart: stacked columns per second by quality ---------- */
+const QUALITY_ORDER = ['GOOD', 'UNCERTAIN', 'BAD'];   // bottom to top
+// The SVG is built once per width and its content redrawn every second, so hover and focus survive.
+const TR = { svg: null, width: -1, data: [], current: -1, second: null, mode: null, px: null, py: null };
+
+function renderTrafficLegend() {
+  const legend = $('traffic-legend');
+  legend.textContent = '';
+  QUALITY_ORDER.forEach(q => legend.append(statusLabel(QUALITY[q].kind, QUALITY[q].label)));
+}
+
+function trafficBuckets() {
+  const nowS = Math.floor(Date.now() / 1000) - 1;        // last complete second
+  const startS = Math.floor(S.pageStart / 1000);
+  const out = [];
+  for (let s = nowS - WINDOW_S + 1; s <= nowS; s++) {
+    const b = S.buckets.get(s);
+    out.push({ s, known: s >= startS, GOOD: b ? b.GOOD : 0, UNCERTAIN: b ? b.UNCERTAIN : 0, BAD: b ? b.BAD : 0 });
+  }
+  for (const key of S.buckets.keys()) if (key < nowS - WINDOW_S - 5) S.buckets.delete(key);
+  return out;
+}
+
+function barPath(x, yTop, w, h, r) {   // rounded top corners, square at the baseline
+  r = Math.max(0, Math.min(r, w / 2, h));
+  const yb = yTop + h;
+  return `M${x},${yb}V${yTop + r}A${r},${r} 0 0 1 ${x + r},${yTop}H${x + w - r}A${r},${r} 0 0 1 ${x + w},${yTop + r}V${yb}Z`;
+}
+
+function buildTraffic() {
+  const host = $('traffic');
+  host.textContent = '';
+  TR.width = host.clientWidth;
+  const W = Math.max(300, TR.width), H = 200, m = { l: 40, r: 8, t: 8, b: 24 };
+  Object.assign(TR, { W, H, m, pw: W - m.l - m.r, ph: H - m.t - m.b, current: -1, second: null, mode: null });
+  TR.svg = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: 0 });
+  TR.band = svg('rect', { class: 'hover-band', y: m.t, height: TR.ph, width: 0, visibility: 'hidden' });
+  TR.content = svg('g');
+  const overlay = svg('rect', { x: m.l, y: m.t, width: TR.pw, height: TR.ph, fill: 'transparent' });
+  TR.svg.append(TR.band, TR.content, overlay);
+  host.append(TR.svg);
+  TR.tip = tooltipFor(host);
+  overlay.addEventListener('pointermove', (e) => {
+    const r = TR.svg.getBoundingClientRect();
+    Object.assign(TR, { mode: 'pointer', px: e.clientX - r.left, py: e.clientY - r.top });
+    trafficShow(Math.floor((TR.px - m.l) / TR.slot));
+  });
+  overlay.addEventListener('pointerleave', trafficHide);
+  TR.svg.addEventListener('blur', () => { if (TR.mode === 'key') trafficHide(); });
+  TR.svg.addEventListener('keydown', (e) => {
+    const n = TR.data.length;
+    let i;
+    if (e.key === 'ArrowLeft') i = Math.max(0, (TR.current < 0 ? n : TR.current) - 1);
+    else if (e.key === 'ArrowRight') i = TR.current < 0 ? n - 1 : Math.min(n - 1, TR.current + 1);
+    else if (e.key === 'Escape') i = -1;
+    else return;
+    e.preventDefault();
+    Object.assign(TR, { mode: 'key', px: null, py: null });
+    trafficShow(i);
+  });
+}
+
+function trafficShow(i) {
+  const b = TR.data[i];
+  if (!b) return trafficHide();
+  TR.current = i;
+  TR.second = b.s;
+  TR.band.setAttribute('x', TR.m.l + TR.slot * i);
+  TR.band.setAttribute('width', TR.slot);
+  TR.band.setAttribute('visibility', 'visible');
+  const sum = b.GOOD + b.UNCERTAIN + b.BAD;
+  setTooltip($('traffic'), TR.tip, [b.s, b.known, b.GOOD, b.UNCERTAIN, b.BAD].join(':'), (tip) => {
+    tip.append(el('div', { class: 'v', text: b.known ? `${sum} data change${sum === 1 ? '' : 's'}` : 'No data' }),
+      el('div', { class: 'k', text: b.known ? fmtClockShort(b.s * 1000) : 'before this page was opened' }));
+    if (b.known) QUALITY_ORDER.forEach(q => tip.append(el('div', { class: 'row-line' },
+      statusIcon(QUALITY[q].kind), el('b', { text: b[q] }), el('span', { class: 'k', text: QUALITY[q].label }))));
+  }, TR.px ?? (TR.m.l + TR.slot * (i + .5)), TR.py ?? TR.m.t);
+}
+
+function trafficHide() {
+  Object.assign(TR, { current: -1, second: null, mode: null });
+  if (TR.band) TR.band.setAttribute('visibility', 'hidden');
+  hideTooltip(TR.tip);
+}
+
+function renderTraffic() {
+  const host = $('traffic');
+  if (!TR.svg || TR.width !== host.clientWidth) buildTraffic();
+  const data = TR.data = trafficBuckets();
+  const { W, H, m, pw, ph } = TR;
+  const maxTotal = Math.max(1, ...data.map(b => b.GOOD + b.UNCERTAIN + b.BAD));
+  const sc = niceScale(0, maxTotal, 4, { zero: true, integer: true });
+  const y = (v) => m.t + ph - (v - sc.min) / (sc.max - sc.min) * ph;
+  const slot = TR.slot = pw / data.length;
+  const bw = Math.min(24, Math.max(1, slot - 2));
+  const g = TR.content;
+  g.textContent = '';
+
+  sc.ticks.forEach(t => {
+    const yy = Math.round(y(t)) + .5;
+    g.append(svg('line', { class: t === 0 ? 'axis-line' : 'grid-line', x1: m.l, x2: W - m.r, y1: yy, y2: yy }));
+    const label = svg('text', { class: 'tick', x: m.l - 8, y: y(t) + 4, 'text-anchor': 'end' });
+    label.textContent = sc.format(t);
+    g.append(label);
+  });
+  [[WINDOW_S, m.l, 'start'], [45, null, 'middle'], [30, null, 'middle'], [15, null, 'middle'], [0, W - m.r, 'end']].forEach(([ago, fixedX, anchor]) => {
+    const idx = data.length - 1 - Math.min(ago, data.length - 1);
+    const label = svg('text', { class: 'tick', x: fixedX ?? m.l + slot * (idx + .5), y: H - 6, 'text-anchor': anchor });
+    label.textContent = ago === 0 ? 'now' : `−${ago} s`;
+    g.append(label);
+  });
+
+  data.forEach((b, i) => {
+    const x = m.l + slot * i + (slot - bw) / 2;
+    const parts = QUALITY_ORDER.filter(q => b[q] > 0);
+    let cum = 0;
+    parts.forEach((q, j) => {
+      const yBottom = y(cum) - (j > 0 ? 2 : 0);           // 2px surface gap between stacked segments
+      cum += b[q];
+      const yTop = y(cum);
+      const h = yBottom - yTop;
+      if (h < .5) return;
+      const top = j === parts.length - 1;
+      g.append(svg('path', { class: 'fill-' + QUALITY[q].kind, d: top ? barPath(x, yTop, bw, h, 4) : `M${x},${yTop}h${bw}v${h}h${-bw}Z` }));
+    });
+  });
+
+  const total = data.reduce((a, b) => a + b.GOOD + b.UNCERTAIN + b.BAD, 0);
+  TR.svg.setAttribute('aria-label', `Data changes per second over the last ${WINDOW_S} seconds by quality, ${total} in total. `
+    + 'Use the arrow keys for each second.');
+  if (TR.mode === 'pointer') trafficShow(Math.floor((TR.px - m.l) / slot));
+  else if (TR.mode === 'key') trafficShow(data.findIndex(b => b.s === TR.second));
+}
+
+/* ---------- quality totals: tall segmented bar ---------- */
+async function loadQualityTotals() {
+  try {
+    const meta = await api('/actuator/metrics/opcua.readings');
+    const tag = (meta.availableTags || []).find(t => t.tag === 'quality');
+    const values = tag ? tag.values : [];
+    const totals = { GOOD: 0, UNCERTAIN: 0, BAD: 0 };
+    await Promise.all(values.map(async v => {
+      const r = await api('/actuator/metrics/opcua.readings?tag=quality:' + encodeURIComponent(v));
+      const count = (r.measurements || []).find(mm => mm.statistic === 'COUNT');
+      if (count && v in totals) totals[v] = count.value;
+    }));
+    S.quality = totals;
+    S.qualityError = null;
+  } catch (e) {
+    S.qualityError = e.message;
+  }
+  renderQualityTotals();
+}
+
+function renderQualityTotals() {
+  const host = $('quality-bar'), legend = $('quality-legend'), note = $('quality-note');
+  host.textContent = ''; legend.textContent = '';
+  if (S.qualityError) { note.textContent = 'Metrics unavailable: ' + S.qualityError; return; }
+  if (!S.quality) return;
+  const total = QUALITY_ORDER.reduce((a, q) => a + S.quality[q], 0);
+  note.textContent = total === 0 ? 'No readings yet.' : `${nf0.format(total)} readings in total. A reading is BAD while the server reports a communication or device error.`;
+  QUALITY_ORDER.forEach(q => legend.append(el('span', { class: 'status' }, statusIcon(QUALITY[q].kind),
+    el('span', { text: QUALITY[q].label }), el('b', { text: nf0.format(S.quality[q]) }))));
+  if (total === 0) return;
+  const W = Math.max(240, host.clientWidth), H = 28, gap = 2;
+  const parts = QUALITY_ORDER.filter(q => S.quality[q] > 0);
+  const avail = W - gap * (parts.length - 1);
+  const shares = parts.map(q => S.quality[q] / total);
+  const bar = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img',
+    'aria-label': 'Readings by quality: ' + QUALITY_ORDER.map(q => `${QUALITY[q].label} ${nf0.format(S.quality[q])} (${pctText(S.quality[q] / total)})`).join(', ') });
+  let x = 0;
+  parts.forEach((q, i) => {
+    const w = Math.max(1, avail * shares[i]);
+    const g = svg('g', { tabindex: 0 });
+    const title = svg('title'); title.textContent = `${QUALITY[q].label}: ${nf0.format(S.quality[q])} (${pctText(shares[i])})`;
+    g.append(title, svg('rect', { class: 'fill-' + QUALITY[q].kind, x, y: 0, width: w, height: H, rx: 4 }));
+    const label = pctText(shares[i]);
+    if (w >= label.length * 7 + 16) {
+      const t = svg('text', { x: x + 8, y: H / 2 + 4, 'font-size': 12, 'font-weight': 600, fill: q === 'UNCERTAIN' ? '#0b0b0b' : '#ffffff' });
+      t.textContent = label;
+      g.append(t);
+    }
+    bar.append(g);
+    x += w + gap;
+  });
+  host.append(bar);
+}
+function pctText(share) {
+  const p = share * 100;
+  return (p > 0 && p < 0.1 ? '<0.1' : p >= 99.95 && p < 100 ? '>99.9' : nf1.format(p)) + '%';
+}
+/* ---------- line chart (detail) ---------- */
+// Built once per selected item and width; the content is redrawn as readings arrive.
+const DC = { svg: null, width: -1, nodeId: null, points: [], current: -1, key: null, mode: null, px: null, py: null };
+
+function buildDetailChart() {
+  const host = $('detail-chart');
+  host.textContent = '';
+  DC.width = host.clientWidth;
+  DC.nodeId = S.selected;
+  const W = Math.max(300, DC.width), H = 230, m = { l: 56, r: 14, t: 10, b: 26 };
+  Object.assign(DC, { W, H, m, pw: W - m.l - m.r, ph: H - m.t - m.b, current: -1, key: null, mode: null });
+  DC.svg = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: 0 });
+  DC.content = svg('g');
+  DC.cross = svg('line', { class: 'crosshair', y1: m.t, y2: m.t + DC.ph, visibility: 'hidden' });
+  DC.dot = svg('circle', { class: 'series-dot', r: 4, visibility: 'hidden' });
+  const overlay = svg('rect', { x: m.l - 6, y: m.t, width: DC.pw + 12, height: DC.ph, fill: 'transparent' });
+  DC.svg.append(DC.content, DC.cross, DC.dot, overlay);
+  DC.empty = el('div', { class: 'empty' });
+  DC.empty.hidden = true;
+  host.append(DC.svg, DC.empty);
+  DC.tip = tooltipFor(host);
+  overlay.addEventListener('pointermove', (e) => {
+    const r = DC.svg.getBoundingClientRect();
+    Object.assign(DC, { mode: 'pointer', px: e.clientX - r.left, py: e.clientY - r.top });
+    detailShow(detailNearest(DC.px));
+  });
+  overlay.addEventListener('pointerleave', detailHide);
+  DC.svg.addEventListener('blur', () => { if (DC.mode === 'key') detailHide(); });
+  DC.svg.addEventListener('keydown', (e) => {
+    const n = DC.points.length;
+    let i;
+    if (e.key === 'ArrowLeft') i = Math.max(0, (DC.current < 0 ? n : DC.current) - 1);
+    else if (e.key === 'ArrowRight') i = DC.current < 0 ? n - 1 : Math.min(n - 1, DC.current + 1);
+    else if (e.key === 'Home') i = 0;
+    else if (e.key === 'End') i = n - 1;
+    else if (e.key === 'Escape') i = -1;
+    else return;
+    e.preventDefault();
+    Object.assign(DC, { mode: 'key', px: null, py: null });
+    detailShow(i);
+  });
+}
+
+function detailNearest(px) {
+  const pts = DC.points;
+  if (pts.length === 0) return -1;
+  const t = DC.t1 === DC.t0 ? DC.t0 : DC.t0 + (px - DC.m.l) / DC.pw * (DC.t1 - DC.t0);
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (pts[mid].t < t) lo = mid; else hi = mid; }
+  return Math.abs(pts[lo].t - t) <= Math.abs(pts[hi].t - t) ? lo : hi;
+}
+
+function detailShow(i) {
+  const p = DC.points[i];
+  if (!p) return detailHide();
+  DC.current = i;
+  DC.key = p.r.receivedAt;
+  const cx = DC.x(p.t);
+  DC.cross.setAttribute('x1', cx); DC.cross.setAttribute('x2', cx); DC.cross.setAttribute('visibility', 'visible');
+  if (p.v !== null) { DC.dot.setAttribute('cx', cx); DC.dot.setAttribute('cy', DC.y(p.v)); DC.dot.setAttribute('visibility', 'visible'); }
+  else DC.dot.setAttribute('visibility', 'hidden');
+  setTooltip($('detail-chart'), DC.tip, p.r.receivedAt, (tip) => {
+    const unit = p.r.engineeringUnits ? ' ' + p.r.engineeringUnits : '';
+    tip.append(el('div', { class: 'v', text: fmtValue(p.r.value) + unit }),
+      qualityLabel(p.r.quality, p.r.statusCode),
+      el('div', { class: 'k', text: 'received ' + fmtClock(p.t) }),
+      el('div', { class: 'k', text: 'source ' + fmtClock(p.r.sourceTimestamp) }));
+  }, DC.px ?? cx, DC.py ?? DC.m.t);
+}
+
+function detailHide() {
+  Object.assign(DC, { current: -1, key: null, mode: null });
+  if (DC.cross) { DC.cross.setAttribute('visibility', 'hidden'); DC.dot.setAttribute('visibility', 'hidden'); }
+  hideTooltip(DC.tip);
+}
+
+function renderDetailChart() {
+  const host = $('detail-chart');
+  if (!DC.svg || DC.width !== host.clientWidth || DC.nodeId !== S.selected) buildDetailChart();
+  const points = DC.points = S.detail.map(r => ({ t: parseTime(r.receivedAt), v: numeric(r.value), r })).filter(p => Number.isFinite(p.t));
+  const nums = points.filter(p => p.v !== null);
+  const g = DC.content;
+  g.textContent = '';
+  if (nums.length === 0) {
+    DC.svg.style.display = 'none';
+    DC.empty.hidden = false;
+    DC.empty.textContent = points.length ? 'This item has no numeric values to plot; see the table below.' : 'No readings yet.';
+    detailHide();
+    return;
+  }
+  DC.svg.style.display = '';
+  DC.empty.hidden = true;
+  const { W, H, m, pw, ph } = DC;
+  const t0 = DC.t0 = points[0].t, t1 = DC.t1 = points[points.length - 1].t;
+  const x = DC.x = (t) => m.l + (t1 === t0 ? pw : (t - t0) / (t1 - t0) * pw);
+  const sc = niceScale(Math.min(...nums.map(p => p.v)), Math.max(...nums.map(p => p.v)), 4);
+  const y = DC.y = (v) => m.t + ph - (v - sc.min) / (sc.max - sc.min) * ph;
+
+  sc.ticks.forEach((t, i) => {
+    const yy = Math.round(y(t)) + .5;
+    g.append(svg('line', { class: i === 0 ? 'axis-line' : 'grid-line', x1: m.l, x2: W - m.r, y1: yy, y2: yy }));
+    const label = svg('text', { class: 'tick', x: m.l - 8, y: y(t) + 4, 'text-anchor': 'end' });
+    label.textContent = sc.format(t);
+    g.append(label);
+  });
+  const xTicks = W < 520 ? 3 : 5;
+  for (let i = 0; i < xTicks && t1 > t0; i++) {
+    const t = t0 + (t1 - t0) * i / (xTicks - 1);
+    const label = svg('text', { class: 'tick', x: x(t), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === xTicks - 1 ? 'end' : 'middle' });
+    label.textContent = fmtClockShort(t);
+    g.append(label);
+  }
+  let d = '', pen = false;
+  points.forEach(p => {
+    if (p.v === null) { pen = false; return; }
+    d += (pen ? 'L' : 'M') + x(p.t).toFixed(1) + ',' + y(p.v).toFixed(1);
+    pen = true;
+  });
+  g.append(svg('path', { class: 'series-line', d }));
+  // readings that are not GOOD keep a visible marker in their status color (the tooltip names it)
+  points.forEach(p => {
+    if (p.r.quality === 'GOOD') return;
+    const kind = (QUALITY[p.r.quality] || { kind: 'critical' }).kind;
+    g.append(svg('circle', { class: 'fill-' + kind + ' ring', cx: x(p.t), cy: p.v === null ? m.t + ph : y(p.v), r: 4 }));
+  });
+  const last = nums[nums.length - 1];
+  g.append(svg('circle', { class: 'series-dot', cx: x(last.t), cy: y(last.v), r: 4 }));
+  const name = S.items.get(S.selected)?.sensor.displayName || 'the selected item';
+  DC.svg.setAttribute('aria-label', `Values of ${name}, ${points.length} readings from ${fmtClockShort(t0)} to ${fmtClockShort(t1)}. `
+    + 'Use the arrow keys for each reading.');
+
+  if (DC.mode === 'pointer') detailShow(detailNearest(DC.px));
+  else if (DC.mode === 'key') detailShow(points.findIndex(p => p.r.receivedAt === DC.key));
+}
+
+function numeric(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  return null;
+}
+
+function sparkline(values) {
+  const W = 120, H = 26, pad = 5;
+  const s = svg('svg', { class: 'spark', width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' });
+  const nums = values.map(numeric);
+  const valid = nums.filter(v => v !== null);
+  if (valid.length < 2) return s;
+  const lo = Math.min(...valid), hi = Math.max(...valid);
+  const x = (i) => pad + (W - 2 * pad) * i / (SPARK_POINTS - 1) + (SPARK_POINTS - nums.length) * (W - 2 * pad) / (SPARK_POINTS - 1);
+  const y = (v) => hi === lo ? H / 2 : pad + (H - 2 * pad) * (1 - (v - lo) / (hi - lo));
+  let d = '', pen = false;
+  nums.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1);
+    pen = true;
+  });
+  s.append(svg('path', { class: 'series-line', d }));
+  const lastIdx = nums.length - 1;
+  if (nums[lastIdx] !== null) s.append(svg('circle', { class: 'series-dot', cx: x(lastIdx), cy: y(nums[lastIdx]), r: 3.5 }));
+  return s;
+}
+
+/* ---------- header & tiles ---------- */
+function renderHeader() {
+  const c = S.conn;
+  const st = connectionStatus(c);
+  const pill = $('state-pill');
+  pill.textContent = '';
+  pill.append(statusIcon(st.kind), el('span', { text: st.label }));
+  $('header-endpoint').textContent = c ? (c.endpointUrl || c.configuredEndpointUrl || '') : '';
+  document.title = `${st.label} · OPC UA Client View`;
+}
+
+function renderStream() {
+  const s = $('stream');
+  s.textContent = '';
+  if (S.streamOpen) s.append(statusIcon('good'), el('span', { text: 'Live stream' }));
+  else s.append(statusIcon('warning'), el('span', { text: 'Live stream reconnecting…' }));
+}
+
+function renderTiles() {
+  const c = S.conn, sub = c && c.subscription;
+  const st = connectionStatus(c);
+  const ts = $('t-session'); ts.textContent = '';
+  ts.append(statusIcon(st.kind), el('span', { text: st.label }));
+  let sessionSub = '';
+  if (c && c.state === 'CONNECTED' && c.connectedSince) sessionSub = 'for ' + fmtDuration((Date.now() - parseTime(c.connectedSince)) / 1000)
+    + ` · ${c.securityPolicy} / ${c.securityMode} · ${title(c.identityType)}`;
+  else if (c && c.lastError) sessionSub = c.lastError;
+  else if (c && c.nextRetryAt) sessionSub = 'next attempt ' + fmtClock(c.nextRetryAt);
+  $('t-session-sub').textContent = sessionSub;
+
+  const items = [...S.items.values()];
+  const monitored = items.filter(i => i.sensor.monitoring && i.sensor.monitoring.status === 'MONITORED').length;
+  const failed = items.filter(i => i.sensor.monitoring && i.sensor.monitoring.status === 'FAILED').length;
+  $('t-items').textContent = nf0.format(sub ? sub.monitoredItems : monitored);
+  $('t-items-sub').textContent = `${failed} failed · ${S.sensors.length} sensors discovered`
+    + (sub ? ` · sampling ${fmtMs(sub.samplingIntervalMs)}` : '');
+
+  const nowS = Math.floor(Date.now() / 1000) - 1;
+  const startS = Math.floor(S.pageStart / 1000);
+  const from = Math.max(startS, nowS - 9);
+  let sum = 0;
+  for (let s = from; s <= nowS; s++) { const b = S.buckets.get(s); if (b) sum += b.GOOD + b.UNCERTAIN + b.BAD; }
+  const secs = nowS - from + 1;
+  $('t-rate').textContent = secs > 0 ? nf1.format(sum / secs) : '…';
+  $('t-rate-sub').textContent = `average of the last ${Math.max(0, Math.min(10, secs))} s` + (sub ? ` · ${nf0.format(sub.notificationsReceived)} received in total` : '');
+
+  renderPublishTile();
+
+  $('t-recovery').textContent = c ? nf0.format(c.reconnects) : '…';
+  $('t-recovery-sub').textContent = sub ? `${sub.recreations} subscription re-creations · ${sub.transfers} transfers` : 'no subscription';
+}
+
+function renderPublishTile() {
+  const c = S.conn, sub = c && c.subscription;
+  const value = $('t-publish'), meter = $('t-publish-meter'), fill = meter.firstElementChild, note = $('t-publish-sub');
+  if (!sub) { value.textContent = '—'; fill.style.width = '0'; note.textContent = 'no subscription'; return; }
+  const last = Math.max(parseTime(sub.lastNotificationAt) || 0, parseTime(sub.lastKeepAliveAt) || 0, S.lastDataAt || 0);
+  const keepAliveMs = sub.revisedPublishingIntervalMs * sub.revisedMaxKeepAliveCount;
+  value.textContent = '';
+  if (!last) { value.append(el('span', { text: 'none yet' })); fill.style.width = '0'; }
+  else {
+    const age = Math.max(0, Date.now() - last);
+    const ratio = Math.min(1, age / sub.staleThresholdMs);
+    if (age >= sub.staleThresholdMs) value.append(statusIcon('critical'));
+    else if (age > keepAliveMs) value.append(statusIcon('warning'));
+    value.append(el('span', { text: fmtDuration(age / 1000) + ' ago' }));
+    fill.style.width = (ratio * 100).toFixed(1) + '%';
+    fill.style.background = age >= sub.staleThresholdMs ? 'var(--critical)' : age > keepAliveMs ? 'var(--warning)' : 'var(--series)';
+    meter.setAttribute('aria-valuenow', Math.round(ratio * 100));
+  }
+  note.textContent = `data or keep-alive expected every ${fmtSeconds(keepAliveMs)} at most · stale after ${fmtSeconds(sub.staleThresholdMs)}`;
+}
+
+function title(s) { return s ? s.charAt(0) + s.slice(1).toLowerCase() : '—'; }
+
+/* ---------- session & subscription ---------- */
+function renderSession() {
+  const c = S.conn, dl = $('session');
+  dl.textContent = '';
+  if (!c) return;
+  const rows = [
+    ['State', statusLabel(connectionStatus(c).kind, connectionStatus(c).label)],
+    ['Configured endpoint', el('span', { class: 'mono', text: c.configuredEndpointUrl })],
+    ['Connected endpoint', c.endpointUrl ? el('span', { class: 'mono', text: c.endpointUrl }) : '—'],
+    ['Security policy', c.securityPolicy || '—'],
+    ['Security mode', c.securityMode || '—'],
+    ['User identity', c.identityType ? title(c.identityType) + (c.username ? ` (${c.username})` : '') : '—'],
+    ['Application URI', el('span', { class: 'mono', text: c.applicationUri || '—' })],
+    ['Session name', c.sessionName || '—'],
+    ['Session ID', el('span', { class: 'mono', text: c.sessionId || '—' })],
+    ['Connected since', c.connectedSince ? el('span', {}, fmtDateTime(c.connectedSince), ' ', el('span', { class: 'muted', 'data-age': c.connectedSince, 'data-paren': '1', text: '(' + ageText(c.connectedSince) + ')' })) : '—'],
+    ['Reconnects', nf0.format(c.reconnects)],
+    ['Last error', c.lastError ? el('span', { class: 'status' }, statusIcon('critical'), el('span', { text: c.lastError })) : 'none'],
+  ];
+  if (c.nextRetryAt) rows.push(['Next attempt', fmtDateTime(c.nextRetryAt)]);
+  rows.forEach(([k, v]) => dl.append(el('dt', { text: k }), el('dd', {}, v)));
+}
+
+function renderSubscription() {
+  const tbody = $('subscription').tBodies[0];
+  tbody.textContent = '';
+  const sub = S.conn && S.conn.subscription;
+  if (!sub) {
+    tbody.append(el('tr', {}, el('td', { colspan: 4, class: 'muted', text: 'No subscription (not connected yet).' })));
+    return;
+  }
+  const pi = sub.revisedPublishingIntervalMs;
+  const row = (name, req, rev, effect) => {
+    const changed = rev !== undefined && rev !== null && req !== rev;
+    return el('tr', {},
+      el('td', { text: name }),
+      el('td', { class: 'num', text: req }),
+      el('td', { class: 'num' + (changed ? ' changed' : '') }, rev === undefined ? '—' : rev, changed ? el('span', { class: 'tag', text: 'revised' }) : null),
+      el('td', { class: 'muted', text: effect || '' }));
+  };
+  const group = (label) => el('tr', { class: 'group' }, el('td', { colspan: 4, text: label }));
+  tbody.append(
+    group(`Subscription ${sub.subscriptionId ?? ''}`),
+    row('Publishing interval', fmtMs(sub.requestedPublishingIntervalMs), fmtMs(sub.revisedPublishingIntervalMs), 'how often the server sends queued changes'),
+    row('Lifetime count', nf0.format(sub.requestedLifetimeCount), nf0.format(sub.revisedLifetimeCount),
+      `server deletes it after ${fmtSeconds(pi * sub.revisedLifetimeCount)} without a Publish request`),
+    row('Max keep-alive count', nf0.format(sub.requestedMaxKeepAliveCount), nf0.format(sub.revisedMaxKeepAliveCount),
+      `empty keep-alive after ${fmtSeconds(pi * sub.revisedMaxKeepAliveCount)} without changes`),
+    row('Max notifications per publish', sub.maxNotificationsPerPublish === 0 ? 'unlimited' : nf0.format(sub.maxNotificationsPerPublish), undefined, ''),
+    group('Monitored item defaults (revised values per item below)'),
+    row('Sampling interval', fmtMs(sub.samplingIntervalMs), undefined, 'how often the server checks each value'),
+    row('Queue size', nf0.format(sub.queueSize), undefined, sub.discardOldest ? 'discard oldest when full' : 'discard newest when full'),
+    row('Data change trigger', sub.trigger, undefined, ''),
+    row('Deadband', sub.deadbandType === 'None' ? 'None' : `${sub.deadbandType} ${nf.format(sub.deadbandValue)}`, undefined, 'smaller changes are not reported'),
+    group('Health'),
+    statusRow('Last data change', sub.lastNotificationAt),
+    statusRow('Last keep-alive', sub.lastKeepAliveAt),
+    el('tr', {}, el('td', { text: 'Stale threshold' }), el('td', { class: 'num', text: fmtSeconds(sub.staleThresholdMs) }),
+      el('td', { class: 'num' }, sub.stale ? statusLabel('serious', 'Stale') : statusLabel('good', 'Fresh')),
+      el('td', { class: 'muted', text: 'no data and no keep-alive for this long' })),
+    el('tr', {}, el('td', { text: 'Created' }), el('td', { class: 'num', colspan: 2, text: fmtDateTime(sub.createdAt) }), el('td', {})),
+  );
+}
+function statusRow(name, iso) {
+  return el('tr', {}, el('td', { text: name }), el('td', { class: 'num', colspan: 2 },
+    iso ? el('span', { 'data-age': iso, text: ageText(iso) }) : 'none yet'), el('td', { class: 'muted', text: iso ? fmtClock(iso) : '' }));
+}
+
+/* ---------- monitored items ---------- */
+function nsIndex(nodeId) {
+  const ns = S.conn && S.conn.namespaceArray;
+  const m = /^nsu=([^;]+);(.*)$/.exec(nodeId);
+  if (!m || !ns) return { short: nodeId, index: m ? -1 : 0 };
+  const idx = ns.indexOf(m[1]);
+  return idx < 0 ? { short: nodeId, index: -1 } : { short: `ns=${idx};${m[2]}`, index: idx };
+}
+
+async function loadSensors() {
+  try {
+    const sensors = await api('/api/sensors');
+    sensors.sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '') || a.nodeId.localeCompare(b.nodeId));
+    S.sensors = sensors;
+    S.sensorsLoaded = true;
+    const keep = new Set(sensors.map(s => s.nodeId));
+    for (const id of [...S.items.keys()]) if (!keep.has(id)) S.items.delete(id);
+    const toSeed = [];
+    sensors.forEach(s => {
+      let item = S.items.get(s.nodeId);
+      if (!item) { item = { spark: [], changes: 0 }; S.items.set(s.nodeId, item); toSeed.push(item); }
+      item.sensor = s;
+      if (s.latest && (!item.latest || parseTime(s.latest.receivedAt) >= parseTime(item.latest.receivedAt))) item.latest = s.latest;
+    });
+    buildItemRows();
+    renderNamespaces();
+    renderTiles();
+    if (S.selected && !S.items.has(S.selected)) closeDetail();
+    seedSparklines(toSeed.slice(0, 100));
+  } catch (e) {
+    $('items-empty').hidden = false;
+    $('items-empty').textContent = 'Could not load sensors: ' + e.message;
+  }
+}
+
+async function seedSparklines(items) {
+  const queue = [...items];
+  const worker = async () => {
+    while (queue.length) {
+      const item = queue.shift();
+      try {
+        const hist = await api('/api/sensors/' + encodeURIComponent(item.sensor.nodeId) + '/history?limit=' + SPARK_POINTS);
+        const older = hist.reverse().map(r => r.value);
+        item.spark = older.concat(item.spark).slice(-SPARK_POINTS);
+        item.dirty = true;
+      } catch (e) { /* the sparkline fills from the live stream instead */ }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
+
+function buildItemRows() {
+  const tbody = $('items').tBodies[0];
+  tbody.textContent = '';
+  const filter = $('item-filter').value.trim().toLowerCase();
+  let shown = 0;
+  for (const s of S.sensors) {
+    const item = S.items.get(s.nodeId);
+    const text = `${s.displayName} ${s.nodeId} ${(s.paths || []).join(' ')}`.toLowerCase();
+    if (filter && !text.includes(filter)) { item.row = null; continue; }
+    shown++;
+    const ns = nsIndex(s.nodeId);
+    const cells = {
+      value: el('td', { class: 'num value-cell' }),
+      quality: el('td', {}),
+      source: el('td', { class: 'time' }),
+      received: el('td', { class: 'num time' }),
+      changes: el('td', { class: 'num' }),
+      spark: el('td', {}),
+    };
+    const mon = s.monitoring || {};
+    const monCell = mon.status === 'MONITORED' ? statusLabel('good', 'Monitored')
+      : mon.status === 'FAILED' ? statusLabel('critical', 'Failed', mon.error ? mon.error.name : null)
+      : statusLabel('neutral', 'Not monitored');
+    const recent = S.recent.get(s.nodeId);
+    const recentTag = recent ? el('span', { class: 'tag ' + recent.kind, title: recent.kind === 'new'
+      ? 'Added by the last discovery run while the client was running' : 'Its definition changed in the last discovery run', text: recent.kind }) : null;
+    const tr = el('tr', { tabindex: 0, 'aria-label': `${s.displayName}${recent ? ', ' + recent.kind : ''}, show details` },
+      el('td', {}, el('span', { class: 'item-name', text: s.displayName }, recentTag), el('span', { class: 'item-path', text: (s.paths || [])[0] || '' })),
+      el('td', { class: 'mono nowrap', title: s.nodeId, text: ns.short }),
+      el('td', { title: mon.filter || '' }, monCell),
+      el('td', { class: 'num', text: fmtMs(mon.revisedSamplingIntervalMs) }),
+      el('td', { class: 'num', text: mon.revisedQueueSize ?? '—' }),
+      cells.value, cells.quality, cells.source, cells.received, cells.changes, cells.spark);
+    if (s.nodeId === S.selected) tr.classList.add('selected');
+    tr.addEventListener('click', () => selectItem(s.nodeId));
+    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectItem(s.nodeId); } });
+    item.row = tr; item.cells = cells; item.dirty = true;
+    tbody.append(tr);
+  }
+  const sub = S.conn && S.conn.subscription;
+  $('items-sub').textContent = `${S.sensors.length} discovered` + (filter ? ` · ${shown} shown` : '')
+    + (sub ? ` · subscription ${sub.subscriptionId}` : '');
+  $('items-empty').hidden = !S.sensorsLoaded || S.sensors.length > 0;
+  $('items-empty').textContent = 'No sensors discovered yet. Run discovery or check the discovery settings.';
+  flushItems(true);
+}
+
+function updateItemRow(item) {
+  const c = item.cells, r = item.latest;
+  if (!c) return;
+  const unit = r && r.engineeringUnits ? ' ' + r.engineeringUnits : '';
+  c.value.textContent = r ? fmtValue(r.value) + unit : '—';
+  c.quality.textContent = '';
+  c.quality.append(r ? qualityLabel(r.quality, r.statusCode) : statusLabel('neutral', 'No value'));
+  c.source.textContent = r ? fmtClock(r.sourceTimestamp) : '—';
+  c.received.dataset.age = r ? r.receivedAt : '';
+  c.received.textContent = r ? ageText(r.receivedAt) : '—';
+  c.changes.textContent = nf0.format(item.changes);
+  c.spark.textContent = '';
+  c.spark.append(sparkline(item.spark));
+  if (item.flash) {
+    item.row.classList.remove('flash');
+    void item.row.offsetWidth;            // restart the animation
+    item.row.classList.add('flash');
+    item.flash = false;
+  }
+}
+
+function flushItems(all) {
+  for (const item of S.items.values()) {
+    if (item.row && (all || item.dirty)) { updateItemRow(item); item.dirty = false; }
+  }
+}
+
+function applyReading(r, live) {
+  const t = parseTime(r.receivedAt);
+  if (live) {
+    if (Number.isFinite(t)) {
+      const sec = Math.floor(t / 1000);
+      const b = S.buckets.get(sec) || { GOOD: 0, UNCERTAIN: 0, BAD: 0 };
+      if (r.quality in b) b[r.quality]++;
+      S.buckets.set(sec, b);
+      if (!(S.lastDataAt >= t)) S.lastDataAt = t;
+    }
+  }
+  const item = S.items.get(r.nodeId);
+  if (!item) return;
+  if (item.latest && parseTime(item.latest.receivedAt) > t) return;
+  item.latest = r;
+  if (live) {
+    item.changes++;
+    item.spark.push(r.value);
+    if (item.spark.length > SPARK_POINTS) item.spark.splice(0, item.spark.length - SPARK_POINTS);
+    item.flash = true;
+    if (r.nodeId === S.selected) {
+      S.detail.push(r);
+      if (S.detail.length > DETAIL_POINTS) S.detail.splice(0, S.detail.length - DETAIL_POINTS);
+      S.detailDirty = true;
+    }
+  }
+  item.dirty = true;
+}
+
+/* ---------- detail ---------- */
+async function selectItem(nodeId) {
+  S.selected = nodeId;
+  for (const item of S.items.values()) if (item.row) item.row.classList.toggle('selected', item.sensor.nodeId === nodeId);
+  const item = S.items.get(nodeId);
+  const s = item.sensor;
+  $('detail').hidden = false;
+  $('detail-title').textContent = s.displayName;
+  $('detail-sub').textContent = nsIndex(s.nodeId).short;
+  $('detail-read-result').textContent = '';
+  renderDetailMeta(s);
+  S.detail = [];
+  renderDetail();
+  try {
+    const hist = await api('/api/sensors/' + encodeURIComponent(nodeId) + '/history?limit=' + DETAIL_POINTS);
+    if (S.selected !== nodeId) return;
+    const known = new Set(S.detail.map(r => r.receivedAt));
+    S.detail = hist.reverse().filter(r => !known.has(r.receivedAt)).concat(S.detail).slice(-DETAIL_POINTS);
+    renderDetail();
+  } catch (e) {
+    $('detail-read-result').textContent = 'Could not load history: ' + e.message;
+  }
+  $('detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function closeDetail() {
+  S.selected = null; S.detail = [];
+  detailHide();
+  $('detail').hidden = true;
+  for (const item of S.items.values()) if (item.row) item.row.classList.remove('selected');
+}
+
+function renderDetailMeta(s) {
+  const dl = $('detail-meta');
+  dl.textContent = '';
+  const mon = s.monitoring || {};
+  const eu = s.engineeringUnits;
+  const rows = [
+    ['NodeId', el('span', { class: 'mono', text: s.nodeId })],
+    ['Browse path', (s.paths || []).join('\n') || '—'],
+    ['Data type', `${s.dataType || '—'} (${s.dataTypeId || '?'})`],
+    ['Type definition', s.typeDefinition || '—'],
+    ['Access level', (s.accessLevel || []).join(', ') || '—'],
+    ['Engineering units', eu ? (eu.displayName || eu.description || '—') : '—'],
+    ['EU range', s.euRange ? `${fmtValue(s.euRange.low)} … ${fmtValue(s.euRange.high)}` : '—'],
+    ['Detected by', s.detectionRule || '—'],
+    ['Why', s.detectionReason || '—'],
+    ['Monitoring', mon.status === 'FAILED' ? statusLabel('critical', 'Failed', mon.error ? mon.error.name : null) : mon.status === 'MONITORED' ? statusLabel('good', 'Monitored') : statusLabel('neutral', 'Not monitored')],
+    ['Filter', mon.filter || '—'],
+    ['Revised sampling', fmtMs(mon.revisedSamplingIntervalMs)],
+    ['Revised queue size', mon.revisedQueueSize ?? '—'],
+  ];
+  rows.forEach(([k, v]) => dl.append(el('dt', { text: k }), el('dd', { style: k === 'Browse path' ? 'white-space:pre-line' : null }, v)));
+}
+
+function renderDetail() {
+  S.detailDirty = false;
+  if (!S.selected) return;
+  renderDetailChart();
+  const tbody = $('detail-readings').tBodies[0];
+  tbody.textContent = '';
+  const recent = S.detail.slice(-10).reverse();
+  if (recent.length === 0) tbody.append(el('tr', {}, el('td', { colspan: 7, class: 'muted', text: 'No readings yet.' })));
+  recent.forEach(r => {
+    const lat = parseTime(r.receivedAt) - parseTime(r.serverTimestamp);
+    const unit = r.engineeringUnits ? ' ' + r.engineeringUnits : '';
+    tbody.append(el('tr', {},
+      el('td', { class: 'time', text: fmtClock(r.receivedAt) }),
+      el('td', { class: 'num', text: fmtValue(r.value) + unit }),
+      el('td', {}, qualityLabel(r.quality, r.statusCode)),
+      el('td', { class: 'mono', text: r.statusCode ? `${r.statusCode.name} ${r.statusCode.hex}` : '—' }),
+      el('td', { class: 'time', text: fmtClock(r.sourceTimestamp) }),
+      el('td', { class: 'time', text: fmtClock(r.serverTimestamp) }),
+      el('td', { class: 'num', text: Number.isFinite(lat) ? nf0.format(lat) + ' ms' : '—' })));
+  });
+}
+
+async function readNow() {
+  if (!S.selected) return;
+  const out = $('detail-read-result'), btn = $('detail-read');
+  btn.disabled = true;
+  try {
+    const v = await api('/api/sensors/' + encodeURIComponent(S.selected) + '/value');
+    out.textContent = '';
+    out.append('Read (one-off, not the subscription): ', el('b', { text: fmtValue(v.value) }), ' · ',
+      qualityLabel(v.quality, v.statusCode), ` · source ${fmtClock(v.sourceTimestamp)} · server ${fmtClock(v.serverTimestamp)}`);
+  } catch (e) {
+    out.textContent = 'Read failed: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ---------- endpoints & namespaces ---------- */
+async function loadEndpoints(refresh) {
+  const btn = $('endpoints-refresh');
+  btn.disabled = true;
+  try {
+    S.endpoints = await api('/api/endpoints' + (refresh ? '?refresh=true' : ''));
+    S.endpointsError = null;
+  } catch (e) {
+    S.endpointsError = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+  renderEndpoints();
+}
+
+function renderEndpoints() {
+  const tbody = $('endpoints').tBodies[0], note = $('endpoints-note');
+  tbody.textContent = '';
+  note.textContent = '';
+  if (S.endpointsError) { note.textContent = 'GetEndpoints failed: ' + S.endpointsError; return; }
+  if (!S.endpoints) return;
+  const c = S.conn;
+  const list = [...S.endpoints].sort((a, b) => b.securityLevel - a.securityLevel || a.securityPolicy.localeCompare(b.securityPolicy) || a.securityMode.localeCompare(b.securityMode));
+  list.forEach(ep => {
+    const used = c && c.state === 'CONNECTED' && ep.securityPolicy === c.securityPolicy && ep.securityMode === c.securityMode;
+    tbody.append(el('tr', {},
+      el('td', { class: used ? 'changed' : '', title: ep.securityPolicyUri, text: ep.securityPolicy }),
+      el('td', { text: ep.securityMode }),
+      el('td', { class: 'num', text: ep.securityLevel }),
+      el('td', { text: (ep.userTokenTypes || []).join(', ') }),
+      el('td', {}, used ? statusLabel('good', 'In use') : '')));
+  });
+  const thumbs = [...new Set(S.endpoints.map(e => e.serverCertificateThumbprint).filter(Boolean))];
+  $('endpoints-sub').textContent = `GetEndpoints · ${S.endpoints.length} offered`;
+  note.textContent = (thumbs.length ? `Server certificate SHA-1 ${thumbs.join(', ')}. ` : '')
+    + 'The client picks the endpoint that matches its configured security policy and mode.';
+}
+
+function renderNamespaces() {
+  const tbody = $('namespaces').tBodies[0];
+  tbody.textContent = '';
+  const ns = (S.conn && S.conn.namespaceArray) || [];
+  if (ns.length === 0) { tbody.append(el('tr', {}, el('td', { colspan: 3, class: 'muted', text: 'Not connected yet.' }))); return; }
+  const counts = new Map();
+  S.sensors.forEach(s => { const i = nsIndex(s.nodeId).index; counts.set(i, (counts.get(i) || 0) + 1); });
+  ns.forEach((uri, i) => tbody.append(el('tr', {},
+    el('td', { class: 'num', text: i }),
+    el('td', { class: 'mono', text: uri }),
+    el('td', { class: 'num', text: counts.get(i) ? nf0.format(counts.get(i)) : '' }))));
+}
+
+/* ---------- discovery ---------- */
+async function loadDiscovery() {
+  try { S.discovery = await api('/api/discovery'); } catch (e) { S.discovery = { error: e.message }; }
+  renderDiscovery();
+}
+
+function renderDiscovery() {
+  const d = S.discovery, dl = $('discovery');
+  dl.textContent = '';
+  if (!d) return;
+  if (d.error) { dl.append(el('dt', { text: 'Error' }), el('dd', { text: d.error })); return; }
+  $('discovery-run').disabled = !!d.running;
+  $('discovery-sub').textContent = d.running ? 'running…'
+    : (d.sensorSource || '').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (iso) => fmtDateTime(iso));
+  const s = d.lastSummary;
+  const rows = [];
+  if (d.lastFailure) rows.push(['Last failure', el('span', { class: 'status' }, statusIcon('critical'), el('span', { text: d.lastFailure }))]);
+  if (s) {
+    rows.push(
+      ['Trigger', s.trigger],
+      ['Started', fmtDateTime(s.startedAt)],
+      ['Duration', fmtMs(s.durationMs)],
+      ['Browse roots', el('span', { class: 'mono', style: 'white-space:pre-line', text: (s.browseRoots || []).join('\n') })],
+      ['Nodes browsed', nf0.format(s.nodesBrowsed)],
+      ['References seen', nf0.format(s.referencesSeen) + (s.duplicateReferences ? ` (${s.duplicateReferences} duplicates)` : '')],
+      ['Variables seen', nf0.format(s.variablesSeen)],
+      ['Sensors found', `${nf0.format(s.sensorsFound)} (${s.sensorsAdded} added, ${s.sensorsRemoved} removed, ${s.sensorsChanged ?? 0} changed)`],
+      ...(s.notLive ? [['Without live value', `${nf0.format(s.notLive)} variables left out (static values, or not numeric/boolean)`]] : []),
+      ['Service calls', `${s.browseCalls} Browse, ${s.browseNextCalls} BrowseNext`],
+      ['Deepest level', nf0.format(s.maxDepthReached) + (s.truncatedAtMaxDepth ? ` (${s.truncatedAtMaxDepth} nodes not followed: max depth)` : '')],
+      ['Skipped nodes', nf0.format(s.skippedNodes) + (s.excludedNodes ? ` (+ ${nf0.format(s.excludedNodes)} excluded by exclude-paths)` : '')],
+      ['Errors', (s.errors || []).length ? el('span', { style: 'white-space:pre-line', text: s.errors.join('\n') }) : 'none']);
+  } else if (!d.lastFailure) {
+    rows.push(['Status', 'No discovery has run yet' + (d.sensorSource ? `; sensors from ${d.sensorSource}` : '') + '.']);
+  }
+  rows.push(...changeDetectionRows(d.changeDetection));
+  rows.forEach(([k, v]) => dl.append(el('dt', { text: k }), el('dd', {}, v)));
+}
+
+/** How the client keeps the sensor set current: periodic rescans and the server's model change events. */
+function changeDetectionRows(cd) {
+  if (!cd) return [];
+  const x = cd.details || {};
+  const rows = [];
+  rows.push(['Periodic rescan', x.rescanIntervalSeconds > 0
+    ? `every ${fmtDuration(x.rescanIntervalSeconds)} · ${nf0.format(x.rescans || 0)} so far`
+      + (x.lastRescanAt ? ` · last ${ageText(x.lastRescanAt)}` : '')
+      + (x.nextRescanAt ? ` · next in ${fmtDuration(Math.max(0, (parseTime(x.nextRescanAt) - Date.now()) / 1000))}` : '')
+    : 'off (discovery.rescan-interval = 0)']);
+  const watch = cd.modelChangeEvents || 'unknown';
+  const watchKind = watch === 'subscribed' ? 'good' : watch.startsWith('off') ? 'neutral' : 'warning';
+  rows.push(['Model change events', statusLabel(watchKind, watch.charAt(0).toUpperCase() + watch.slice(1),
+    `${nf0.format(x.modelChangeEventsReceived || 0)} received`)]);
+  if (x.lastModelChangeAt) {
+    const changes = x.lastModelChanges || [];
+    rows.push(['Last model change', el('span', {},
+      el('span', { text: `${fmtDateTime(x.lastModelChangeAt)} (${ageText(x.lastModelChangeAt)})` }),
+      changes.length ? el('span', { class: 'mono', style: 'display:block;white-space:pre-line;font-size:11px', text: changes.slice(0, 8).join('\n')
+        + (changes.length > 8 ? `\n… ${changes.length - 8} more` : '') }) : null)]);
+  }
+  const last = S.lastSensorChange;
+  if (last) {
+    const parts = [`${last.added.length} added`, `${last.removed.length} removed`, `${(last.changed || []).length} changed`];
+    rows.push(['Last sensor change', `${parts.join(', ')} by ${last.trigger}, ${ageText(new Date(last.at).toISOString())}`]);
+  }
+  return rows;
+}
+
+/** SSE "sensors": the set changed while running. Mark new and changed rows for a minute, then reload. */
+function onSensorsChanged(change) {
+  const until = Date.now() + 60000;
+  (change.added || []).forEach(id => S.recent.set(id, { kind: 'new', until }));
+  (change.changed || []).forEach(id => S.recent.set(id, { kind: 'updated', until }));
+  (change.removed || []).forEach(id => S.recent.delete(id));
+  S.lastSensorChange = { ...change, added: change.added || [], removed: change.removed || [], at: Date.now() };
+  loadSensors();
+  loadDiscovery();
+}
+
+function expireRecentTags() {
+  let expired = false;
+  for (const [id, r] of S.recent) if (r.until <= Date.now()) { S.recent.delete(id); expired = true; }
+  if (expired) buildItemRows();
+}
+
+async function runDiscovery() {
+  const btn = $('discovery-run'), notice = $('discovery-notice');
+  btn.disabled = true;
+  notice.hidden = false;
+  notice.className = 'notice muted';
+  notice.textContent = 'Browsing the address space…';
+  try {
+    const res = await api('/api/discovery/run', { method: 'POST' });
+    const s = res.summary;
+    notice.textContent = `Found ${s.sensorsFound} sensors in ${fmtMs(s.durationMs)} (${s.sensorsAdded} added, ${s.sensorsRemoved} removed).`;
+  } catch (e) {
+    notice.className = 'notice error';
+    notice.textContent = '';
+    notice.append(statusIcon('critical'), el('span', { text: e.message }));
+  } finally {
+    await Promise.all([loadDiscovery(), loadSensors()]);
+  }
+}
+
+/* ---------- client log ---------- */
+function addLog(entry) {
+  if (S.logSeqs.has(entry.seq)) return;
+  S.logSeqs.add(entry.seq);
+  const last = S.log[S.log.length - 1];
+  if (!last || last.seq < entry.seq) { S.log.push(entry); appendLogRow(entry); }
+  else { S.log.push(entry); S.log.sort((a, b) => a.seq - b.seq); renderLog(); }
+  if (S.log.length > LOG_LIMIT) {
+    S.log.splice(0, S.log.length - LOG_LIMIT).forEach(e => S.logSeqs.delete(e.seq));
+    const tbody = $('log').tBodies[0];
+    while (tbody.rows.length > LOG_LIMIT) tbody.deleteRow(0);
+  }
+}
+
+function logVisible(entry) {
+  return $('log-level').value === 'all' || entry.level === 'WARN' || entry.level === 'ERROR';
+}
+
+function logRow(entry) {
+  const level = entry.level === 'ERROR' ? statusLabel('critical', 'ERROR') : entry.level === 'WARN' ? statusLabel('warning', 'WARN') : el('span', { class: 'muted', text: entry.level });
+  return el('tr', { class: entry.level },
+    el('td', { class: 'time', text: fmtClock(entry.time) }),
+    el('td', { class: 'nowrap' }, level),
+    el('td', { class: 'muted nowrap', title: entry.thread, text: entry.logger }),
+    el('td', { class: 'msg' }, entry.message, entry.error ? el('span', { class: 'err', text: entry.error }) : null));
+}
+
+function appendLogRow(entry) {
+  if (!logVisible(entry)) return;
+  const scroller = $('log-scroll');
+  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 30;
+  $('log').tBodies[0].append(logRow(entry));
+  if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+}
+
+function renderLog() {
+  const tbody = $('log').tBodies[0];
+  tbody.textContent = '';
+  S.log.filter(logVisible).forEach(e => tbody.append(logRow(e)));
+  if (tbody.rows.length === 0) tbody.append(el('tr', {}, el('td', { class: 'muted', text: 'No log lines.' })));
+  $('log-scroll').scrollTop = $('log-scroll').scrollHeight;
+}
+
+async function loadLog() {
+  try {
+    const entries = await api('/api/client-log?limit=' + LOG_LIMIT);
+    entries.forEach(e => { if (!S.logSeqs.has(e.seq)) { S.logSeqs.add(e.seq); S.log.push(e); } });
+    S.log.sort((a, b) => a.seq - b.seq);
+    renderLog();
+  } catch (e) {
+    const tbody = $('log').tBodies[0];
+    tbody.textContent = '';
+    tbody.append(el('tr', {}, el('td', { class: 'muted', text: 'Could not load the client log: ' + e.message })));
+  }
+}
+
+/* ---------- connection ---------- */
+function applyConnection(c) {
+  const before = S.conn;
+  S.conn = c;
+  renderHeader(); renderTiles(); renderSession(); renderSubscription(); renderEndpoints();
+  const nsChanged = !before || JSON.stringify(before.namespaceArray) !== JSON.stringify(c.namespaceArray);
+  if (nsChanged) { renderNamespaces(); buildItemRows(); }
+  if (c.state === 'CONNECTED' && (!S.endpoints || (before && before.state !== 'CONNECTED'))) loadEndpoints(false);
+}
+
+async function loadConnection() {
+  try { applyConnection(await api('/api/connection')); } catch (e) { /* the stream shows the state */ }
+}
+
+/* ---------- stream ---------- */
+function connectStream() {
+  const es = new EventSource('/api/stream');
+  const seen = () => { S.lastStreamEventAt = Date.now(); if (!S.streamOpen) { S.streamOpen = true; renderStream(); } };
+  es.onopen = seen;
+  es.onerror = () => { S.streamOpen = false; renderStream(); };
+  es.addEventListener('snapshot', (e) => {
+    seen();
+    const d = JSON.parse(e.data);
+    if (S.snapshots++ > 0) {
+      // Reconnected, possibly to a restarted client: its log sequence starts again and the sensors may differ.
+      S.log = []; S.logSeqs.clear();
+      loadLog(); loadSensors(); loadDiscovery();
+    }
+    applyConnection(d.connection);
+    (d.readings || []).forEach(r => applyReading(r, false));
+  });
+  es.addEventListener('reading', (e) => { seen(); applyReading(JSON.parse(e.data), true); });
+  es.addEventListener('connection', (e) => { seen(); applyConnection(JSON.parse(e.data)); });
+  es.addEventListener('sensors', (e) => { seen(); onSensorsChanged(JSON.parse(e.data)); });
+  es.addEventListener('keepalive', seen);
+  es.addEventListener('log', (e) => { seen(); addLog(JSON.parse(e.data)); });
+}
+
+/* ---------- wiring ---------- */
+$('item-filter').addEventListener('input', buildItemRows);
+$('detail-close').addEventListener('click', closeDetail);
+$('detail-read').addEventListener('click', readNow);
+$('endpoints-refresh').addEventListener('click', () => loadEndpoints(true));
+$('discovery-run').addEventListener('click', runDiscovery);
+$('log-level').addEventListener('change', renderLog);
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { renderTraffic(); renderQualityTotals(); if (S.selected) renderDetailChart(); }, 150);
+});
+
+renderTrafficLegend();
+renderStream();
+connectStream();
+loadConnection();
+loadSensors();
+loadDiscovery();
+loadLog();
+loadQualityTotals();
+renderTraffic();
+
+setInterval(loadConnection, 2000);
+setInterval(loadQualityTotals, 5000);
+setInterval(() => { expireRecentTags(); loadDiscovery(); }, 5000);
+setInterval(() => { renderTraffic(); renderTiles(); }, 1000);
+setInterval(() => {
+  flushItems(false);
+  if (S.detailDirty) renderDetail();
+  renderPublishTile();
+  document.querySelectorAll('[data-age]').forEach(n => { if (n.dataset.age) n.textContent = n.dataset.paren ? '(' + ageText(n.dataset.age) + ')' : ageText(n.dataset.age); });
+}, 400);
+</script>
+</body>
+</html>

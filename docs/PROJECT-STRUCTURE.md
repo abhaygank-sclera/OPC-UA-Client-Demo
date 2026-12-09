@@ -1,0 +1,284 @@
+# Project structure
+
+This document describes what every folder and file is for, with the focus on the client
+(`opcua-client`). The repository is a Maven build with two modules:
+
+* the **OPC UA client**, which is the application;
+* a small **demo server**, used by the tests and as the default server when no other one is
+  configured.
+
+Inside the client, each Java package covers one step of the path data takes, from the OPC UA
+server to the browser.
+
+* [1. Repository root](#1-repository-root)
+* [2. The client: `opcua-client/`](#2-the-client-opcua-client)
+  * [How the packages work together](#how-the-packages-work-together)
+  * [config](#config-settings) · [connection](#connection-reaching-the-server) ·
+    [discovery](#discovery-finding-the-sensors) · [subscription](#subscription-receiving-the-values) ·
+    [web and api](#web-and-api-what-the-browser-talks-to) · [model](#model-the-data-shapes) ·
+    [health and activity](#health-and-activity)
+  * [Resources](#srcmainresources) · [Tests](#srctest) · [Threads](#threads)
+* [3. The demo server: `demo-server/`](#3-the-demo-server-demo-server)
+
+---
+
+## 1. Repository root
+
+```
+opcua-demo/
+├── pom.xml                 parent build: Java 21, Spring Boot 3.5, Milo 1.1.8, the two modules
+├── mvnw, mvnw.cmd, .mvn/   Maven Wrapper
+├── opcua-client/           the client application
+├── demo-server/            simulated OPC UA server (tests, Docker default)
+├── docs/                   design notes (this file, AUTO-DISCOVERY.md)
+├── tools/prosys/           adds sample DI devices to a Prosys Simulation Server project (not built)
+├── README.md               quick start, architecture, configuration, API, troubleshooting
+├── Dockerfile              multi-stage build of both images
+├── docker-compose.yml      runs both containers
+├── .env                    machine-specific settings (git-ignored)
+├── security/               runtime only: certificates, keystores, PKI folders (git-ignored)
+├── data/                   runtime only: discovery cache, remembered server (git-ignored)
+├── .gitignore, .dockerignore
+```
+
+| Item | Why it is there |
+|---|---|
+| `pom.xml` | The parent Maven build. Versions are set in one place: Java 21, Spring Boot 3.5, the Milo BOM 1.1.8 and springdoc. Lists the modules `demo-server` and `opcua-client`. |
+| `mvnw`, `mvnw.cmd`, `.mvn/` | The Maven Wrapper. It builds with a fixed Maven version, so Maven does not have to be installed. |
+| `opcua-client/` | The client application: connects to the server, discovers the sensors, subscribes to them, and serves the REST API, the SSE stream and the web pages (section 2). |
+| `demo-server/` | A small OPC UA server built with Milo that simulates sensors (section 3). The integration tests start it in-process. In Docker it is the default server unless `.env` points elsewhere. |
+| `docs/` | Design notes. [`AUTO-DISCOVERY.md`](AUTO-DISCOVERY.md) explains how added and removed nodes and live values are detected. |
+| `tools/prosys/` | A stand-alone Java file, run with `java ProsysDiGen.java`. It writes a DI-style DeviceSet (chiller, compressor, power meter) into a Prosys Simulation Server project, to test the client against a realistic plant. It is not part of the Maven build. See its [README](../tools/prosys/README.md). |
+| `README.md` | Quick start, architecture, configuration, REST API, troubleshooting, tests. |
+| `Dockerfile` | A multi-stage build. A Maven stage builds both jars, then a slim JRE image is made per application (targets `demo-server` and `opcua-client`). |
+| `docker-compose.yml` | Runs both containers and publishes ports 8080 (web UI) and 4840 (demo server). It mounts `security/` and `data/` so certificates and the cache survive restarts, reads `.env`, and maps the Docker host's name so the client can reach a server on the host, such as Prosys. |
+| `.env` | Settings for this machine: the Prosys endpoint and the discovery options. It is git-ignored; delete it to use the demo server again. |
+| `security/` | Created at runtime. Holds the client and demo-server certificates and keystores, and the PKI folders `trusted/`, `rejected/` and `issuer/`. You trust a server by moving its certificate from `rejected/certs` to `trusted/certs`. |
+| `data/discovered-sensors.json` | Created at runtime: the discovery cache. On startup the client subscribes right away from it, before the first crawl has finished. |
+| `data/connection.json` | Created when a server is chosen in the Connect dialog: that server and its settings, without the password. Deleted by "Use configured default". |
+| `.gitignore`, `.dockerignore` | Keep build output, private keys, the cache and `.env` out of git and out of the Docker build context. |
+
+---
+
+## 2. The client: `opcua-client/`
+
+```
+opcua-client/
+├── pom.xml                  Spring Web, Actuator, Validation, Milo client SDK, springdoc;
+│                            test: spring-boot-starter-test, Awaitility, demo-server
+└── src/
+    ├── main/java/com/example/opcuademo/client/
+    │   ├── SensorClientApplication.java   Spring Boot entry point
+    │   ├── config/        settings
+    │   ├── connection/    endpoints, security, session, reconnect
+    │   ├── discovery/     find every node, read attributes and references, pick what to monitor
+    │   ├── subscription/  receive values (Subscription + MonitoredItems)
+    │   ├── web/           push to browsers (SSE)
+    │   ├── api/           REST endpoints
+    │   ├── model/         the JSON shapes of the API
+    │   ├── health/        health check and metrics
+    │   └── activity/      the client's own log, for the UI
+    ├── main/resources/      configuration, logging, web pages
+    └── test/                unit tests and integration tests
+```
+
+### How the packages work together
+
+The packages are decoupled through **Spring application events**: one package publishes an event
+such as "sensors changed", and the others react without calling into each other's internals.
+This keeps each package testable on its own and makes it easy to change, for example, how
+sensors are detected without touching the subscription code.
+
+```mermaid
+flowchart LR
+  CFG["config<br/>OpcUaClientProperties"] --> CON["connection<br/>OpcUaConnectionManager"]
+  CON -- "OpcUaSessionActivatedEvent" --> DIS["discovery<br/>SensorDiscoveryService"]
+  CON -- "OpcUaSessionActivatedEvent" --> SUB["subscription<br/>SensorSubscriptionService"]
+  DIS -- "SensorsChangedEvent" --> SUB
+  SUB -- "AddressSpaceChangedEvent<br/>(model change)" --> DIS
+  SUB -- "SensorReadingEvent" --> WEB["web<br/>SseBroadcaster"]
+  DIS -- "SensorsChangedEvent" --> WEB
+  SUB --> STORE["ReadingStore"]
+  STORE --> API["api<br/>REST controllers"]
+  DIS -- "every node" --> NODES["NodeRegistry"]
+  NODES --> API
+  DIS --> API
+  ATTR["NodeAttributeReader<br/>(Read, Browse on demand)"] --> API
+  WEB -- "SSE /api/stream" --> UI["index.html / client.html"]
+  API -- "JSON /api/*" --> UI
+```
+
+A typical start:
+
+1. `OpcUaConnectionManager` connects and publishes `OpcUaSessionActivatedEvent`.
+2. `SensorSubscriptionService` creates the subscription from the sensors already known, from the
+   cache.
+3. `SensorDiscoveryService` crawls the address space. Every node it reaches goes into
+   `NodeRegistry` (the inventory); the variables chosen for monitoring replace the list in
+   `SensorRegistry`.
+4. If the list changed, `SensorsChangedEvent` makes the subscription add or remove only the
+   differences and tells the browsers.
+5. Each value notification becomes a `SensorReading` in `ReadingStore` and a `SensorReadingEvent`
+   that `SseBroadcaster` pushes to every open page.
+
+### `config/`: settings
+
+| File | Purpose |
+|---|---|
+| `OpcUaClientProperties.java` | Every `opcua.*` setting (endpoint, security, identity, reconnect, discovery, subscription) as typed Java records. They are **validated at startup** (`@Validated`, `@AssertTrue`), so a wrong combination stops the application with a clear message. `toString()` masks passwords, so the configuration can be logged safely. |
+| `OpenApiConfig.java` | The API description at `/v3/api-docs` and the Swagger UI at `/swagger-ui.html`. |
+
+### `connection/`: reaching the server
+
+| File | Purpose |
+|---|---|
+| `OpcUaConnectionManager.java` | **Owns the Milo `OpcUaClient`.** It runs the standard sequence:<br>• GetEndpoints<br>• choose an endpoint<br>• open the secure channel<br>• create and activate the session<br>It retries with back-off until the first connection works; after that, Milo reconnects by itself. On every session activation it re-reads the NamespaceArray and `ServerStatus.StartTime`; after a server restart or a namespace change it drops Milo's cached type trees. It publishes the connection events and provides `/api/connection` data. It also switches the client to another server at runtime (`connectTo`, `disconnect`, `resetToConfiguredTarget`, all on its own connection thread): it closes the old session, publishes `ConnectionTargetChangedEvent` and connects to the new target. |
+| `ConnectionTarget.java` | The server and how to connect: endpoint URL, security policy and mode, identity. It comes from the configuration or from the Connect dialog; it validates the combination, and its `toString` masks the password. |
+| `ConnectionTargetStore.java` | Remembers the server chosen in the Connect dialog in `data/connection.json`, **without the password**, so the client returns to it after a restart. |
+| `ConnectionTargetChangedEvent.java`, `EndpointChangeNotAllowedException.java` | The client was pointed at another server or settings (listeners drop the old subscription and sensors); changing it is turned off (`allow-endpoint-change=false`, HTTP 403). |
+| `EndpointSelector.java` | Picks the endpoint that matches the configured SecurityPolicy, MessageSecurityMode and identity token type. If none matches, it lists everything the server offers. |
+| `ClientSecurity.java` | The client side of PKI: the application instance certificate (created on first start), the keystore, and the trust list used to validate server certificates (`security/client/pki`). |
+| `NodeIdMapper.java` | Converts NodeIds to and from text. It always stores the **namespace URI** (`nsu=...`) rather than the index (`ns=3`), because the index can change when the server restarts. |
+| `ConnectionFailureHints.java` | Turns raw OPC UA errors into a short explanation and a hint for the log, e.g. "server certificate not trusted: move it from rejected to trusted". |
+| `ConnectionStateChangedEvent.java`, `OpcUaSessionActivatedEvent.java` | Events that other packages listen to: the state changed; a session became active (first time or after a reconnect). |
+| `NotConnectedException.java`, `NoMatchingEndpointException.java`, `OpcUaServiceException.java` | Specific errors, so callers and the API can report precisely what failed, with the OPC UA StatusCode. |
+
+### `discovery/`: finding the nodes and choosing what to monitor
+
+| File | Purpose |
+|---|---|
+| `SensorDiscoveryService.java` | **The coordinator.** It loads the cache, then runs discovery:<br>• at startup<br>• on `POST /api/discovery/run`<br>• every `rescan-interval`<br>• about 1 s after a model change event<br>• about 1 s after every reconnect (renumbered nodes after a server restart)<br>It applies the live-value filter, updates the registry, saves the cache and reports change-detection status. It runs on its own thread, `opcua-discovery`. |
+| `AddressSpaceCrawler.java` | One discovery run: a breadth-first crawl from the browse roots over all NodeClasses (with cycle detection, `max-depth` and `exclude-paths`) that records **every node** it reaches, then batched reads of the variables' attributes and of the EngineeringUnits and EURange properties, then the detection rules. |
+| `AddressSpaceBrowser.java` | A thin wrapper around the Browse and BrowseNext services. It follows continuation points, so large folders are read completely. Also browses all references of a node in both directions. |
+| `NodeRegistry.java` | **The node inventory**: every node of the last discovery run (any NodeClass) with path, parent, reference and TypeDefinition, and counts per NodeClass. Backs `GET /api/nodes`. Kept apart from `SensorRegistry`, so what is discovered never depends on what is monitored. |
+| `NodeAttributeReader.java` | Reads **all attributes** of any node in one Read, keeping those its NodeClass defines, and formats them (AccessLevel and WriteMask flags, ValueRank names, DataType names, DataTypeDefinition fields). Also reads a node's references and a fresh value. Type and reference names are resolved from a small cache, then the server. |
+| `NodeNotFoundException.java` | The server does not know the node (`Bad_NodeIdUnknown`); the API answers 404. |
+| `SensorDetector.java` | Decides whether a variable is monitored and records why. The rules are type definition, engineering properties, an optional name pattern, and include-all (on by default). |
+| `LiveValueFilter.java` | With `live-values-only`, keeps only variables whose value is a number or boolean, single or a 1-D array, **and is changing**. This separates sensor values from static configuration and test data. |
+| `SensorRegistry.java` | The current list of sensors. It computes what was added, removed or changed, and publishes `SensorsChangedEvent` only when something did. |
+| `TypeHierarchy.java` | Answers "is type A a subtype of B?", so vendor-specific subtypes of AnalogItemType are recognised. |
+| `VariableCandidate.java` | The facts about one variable that the detection rules look at. Kept separate so `SensorDetector` can be unit-tested without a server. |
+| `BrowsePathPattern.java` | The glob matching behind `exclude-paths` (`*` within one segment, `**` any depth, `?` one character). |
+| `DiscoveryCacheStore.java` | Reads and writes `data/discovered-sensors.json`. The cache is ignored if it was written for another endpoint, e.g. after the Connect dialog switched servers. |
+| `AddressSpaceExplorer.java` | Browses one level at a time for the address-space tree (`GET /api/browse`). |
+| `WellKnownNodes.java` | Readable names for standard reference types, type definitions and modelling rules, so the browse view and the References panel need no extra Read for them. |
+| `SensorsChangedEvent.java` | The sensor list changed. |
+| `AddressSpaceChangedEvent.java` | The server reported a model change. |
+| `DiscoveryInProgressException.java` | A run is already in progress. |
+
+More detail on change detection and live values: [AUTO-DISCOVERY.md](AUTO-DISCOVERY.md).
+
+### `subscription/`: receiving the values
+
+| File | Purpose |
+|---|---|
+| `SensorSubscriptionService.java` | **Keeps one OPC UA Subscription with one MonitoredItem per monitored variable.** It:<br>• creates items in batches, up to `max-monitored-items` (the rest are marked `LIMIT_REACHED`);<br>• adds, removes and re-creates only the items that changed;<br>• transfers or recreates the subscription after a reconnect;<br>• detects a stale subscription;<br>• holds the event item for model change events;<br>• reports requested vs. revised settings. |
+| `ModelChangeEvents.java` | The event filter for "nodes added/deleted" on the Server object, and decoding of the received events. |
+| `DataValueMapper.java` | Converts an OPC UA DataValue (value, StatusCode, timestamps) into JSON-friendly values and the GOOD / UNCERTAIN / BAD quality. Arrays become lists, matrices nested lists, and structures (`ExtensionObject`) objects with `@type` and their fields, decoded with the server's own type definitions; one that cannot be decoded keeps its encoding id and raw body. |
+| `ReadingStore.java` | The latest reading per sensor plus a bounded history, used by `/history`, the sparklines and the charts. |
+| `RingBuffer.java` | A fixed-size buffer that overwrites its oldest entry, so memory stays bounded however long the client runs. |
+| `SensorReadingEvent.java` | "A new value arrived". It is published on the client's own `opcua-data` thread, never on a Milo thread. |
+
+### `web/` and `api/`: what the browser talks to
+
+| File | Purpose |
+|---|---|
+| `web/SseBroadcaster.java` | Pushes events to every open browser tab via **Server-Sent Events**: `snapshot`, `reading`, `connection`, `sensors`, `log` and `keepalive`. Each client has a bounded queue, so a slow browser never slows down data collection. |
+| `web/WebServerConfig.java` | Lets URL-encoded NodeIds, which contain `/` and `;`, pass through Tomcat in `/api/sensors/{nodeId}` and `/api/nodes/{nodeId}`. |
+| `api/NodeController.java` | `GET /api/nodes` (the inventory, filtered by NodeClass, text and monitored), `/{nodeId}` (all attributes), `/{nodeId}/references` and `/{nodeId}/value`. Works for any node. |
+| `api/SensorController.java` | `GET /api/sensors`, `/{nodeId}`, `/{nodeId}/value` (a fresh Read from the server) and `/{nodeId}/history`, for the monitored variables. |
+| `api/DiscoveryController.java` | `GET /api/discovery` (last run, sensor source, change detection) and `POST /api/discovery/run`. |
+| `api/ConnectionController.java` | `GET /api/connection` (target, session, security, NamespaceArray, subscription), `GET /api/endpoints` (also of another server, `?url=`), and the Connect dialog's `POST /api/connection/connect`, `/disconnect` and `/reset`. |
+| `api/BrowseController.java` | `GET /api/browse?nodeId=...`: one level of the address space. |
+| `api/StreamController.java` | `GET /api/stream`: opens the SSE connection. |
+| `api/ClientLogController.java` | `GET /api/client-log`: the client's recent log lines. |
+| `api/ApiExceptionHandler.java`, `api/ApiError.java`, `api/SensorNotFoundException.java` | One error format for every endpoint, including the OPC UA StatusCode when there is one. Unknown sensors and nodes give 404. |
+
+### `model/`: the data shapes
+
+These are plain Java records with no logic, serialised as the API's JSON. They are kept apart from
+the services so the API stays stable when the internals change.
+
+| File | Describes |
+|---|---|
+| `SensorDefinition` | What a sensor is: NodeId, paths, DataType, value kind, type, units, range, access, detection rule and reason. |
+| `SensorReading` | One received value: value, quality, StatusCode, source and server timestamps. |
+| `SensorView` | A sensor as `/api/sensors` returns it: definition, latest reading and monitoring state. |
+| `MonitoringInfo` | The state of one MonitoredItem: monitored, failed or not created because of `max-monitored-items` (`LIMIT_REACHED`), revised sampling interval and queue size, filter. |
+| `NodeSummary` | One node of the inventory: NodeId, BrowseName, DisplayName, NodeClass, shortest browse path, parent, the reference that led to it and its TypeDefinition. |
+| `NodeDetails`, `AttributeInfo` | `/api/nodes/{nodeId}`: every attribute of the node with its id, DataType, raw value, display text and StatusCode when it is not Good, plus the value, the inventory entry and the monitoring state. |
+| `ReferenceInfo` | One reference of a node: type (name and id), direction, target NodeId, names, NodeClass and TypeDefinition. |
+| `ConnectionInfo`, `SubscriptionInfo`, `EndpointInfo` | `/api/connection` and `/api/endpoints`, including the monitored-items limit and how many variables are beyond it. They never contain passwords. |
+| `DiscoverySummary` | Statistics of one discovery run, including the number of nodes found per NodeClass. |
+| `DataValueDto` | The result of a fresh Read (`/value`). |
+| `BrowseEntry` | One row of the address-space browser. |
+| `StatusCodeInfo`, `EngineeringUnitsInfo`, `EuRange` | Building blocks of the records above. |
+| `Quality`, `ConnectionState`, `DetectionRule`, `ValueKind` | Small enums. `ValueKind` decides whether a deadband filter is requested. |
+
+### `health/` and `activity/`
+
+| File | Purpose |
+|---|---|
+| `health/OpcUaHealthIndicator.java` | The `opcua` component of `/actuator/health`: DOWN without a session, OUT_OF_SERVICE while the subscription is stale, UP otherwise. Used by Docker and by monitoring. |
+| `health/OpcUaMetrics.java` | Micrometer metrics at `/actuator/metrics`: notifications received, readings per quality, reconnects, sensors discovered. |
+| `activity/ActivityLogAppender.java`, `activity/LogEntry.java` | A Logback appender that keeps the last 500 log lines in memory and streams new ones to the UI's "Client log" panel. |
+
+### `src/main/resources/`
+
+| File | Purpose |
+|---|---|
+| `application.yml` | All defaults, with comments: endpoint, security, discovery, subscription, actuator, logging. Every property can be overridden with an environment variable (e.g. `OPCUA_ENDPOINT_URL`). |
+| `application-local.yml` | Profile `local`: no security, anonymous, DEBUG logging. This is the Docker default. |
+| `application-secure.yml` | Profile `secure`: Basic256Sha256 + SignAndEncrypt + username and password. |
+| `logback-spring.xml` | Console logging plus the in-memory appender for the UI's log panel. |
+| `static/index.html` | **The client workbench**, laid out like a desktop OPC UA client:<br>• menu bar, toolbar and status bar;<br>• Project panel and the lazy Address Space tree from Root (an icon per NodeClass);<br>• Data Access View: monitored items with value, DataType, both timestamps and StatusCode, live from SSE (sortable, filterable, resizable columns);<br>• Node Inventory (`/api/nodes`) and Server Diagnostics tabs;<br>• Attributes and References of the selected node;<br>• the log window.<br>Light and dark theme; panel and column sizes are kept in `localStorage`. |
+| `static/client.html` | The "Client view" page, with these panels:<br>• the session;<br>• the subscription, requested vs. revised;<br>• traffic and quality charts;<br>• monitored items with sparklines;<br>• a detail chart with Read-now;<br>• endpoints and namespaces;<br>• discovery and change detection;<br>• the client log. |
+
+Both pages are plain HTML and JavaScript served by Spring Boot, so there is no separate front-end
+build. They load data from `/api/*` and stay current through the SSE stream `/api/stream`.
+
+### `src/test/`
+
+| File | Kind | Purpose |
+|---|---|---|
+| `discovery/SensorDetectorTest` | unit | The detection rules, including vendor subtypes and decoys such as Setpoint. |
+| `discovery/LiveValueFilterTest` | unit | Live vs. static values, generic DataTypes, arrays, slow and late values. |
+| `discovery/BrowsePathPatternTest` | unit | The `exclude-paths` glob semantics. |
+| `discovery/SensorRegistryTest` | unit | The added / removed / changed diff, and no event for an unchanged rescan. |
+| `discovery/NodeRegistryTest` | unit | Every NodeClass kept and counted; a node reached twice listed once. |
+| `discovery/NodeAttributeReaderTest` | unit | Attributes per NodeClass, bit-mask flags, ValueRank names, attribute DataTypes, compact value text. |
+| `connection/NodeIdMapperTest` | unit | NodeId text round trips and namespace changes. |
+| `connection/ConnectionTargetTest` | unit | Parsing and validation of what the Connect dialog sends, the masked password, same-server comparison, and the remembered file without password. |
+| `subscription/DataValueMapperTest`, `subscription/RingBufferTest` | unit | Value and quality mapping, structures, undecodable structures, matrices; the bounded buffer. |
+| `it/AnonymousConnectionIT` | integration | Starts the demo server in-process and tests the whole client: discovery, values, bad quality, REST, the node API (inventory, attributes, references, 404), sensors added at runtime, server restart. |
+| `it/ServerRestartIT` | integration | A server restart that shifts the namespace index and renumbers a node: NodeIds still resolve, and the rescan after the reconnect picks up the new identifier (periodic rescans off). |
+| `it/ConnectionSwitchIT` | integration | Two demo servers: the Connect dialog's API switches from A to B with a user name, disconnects, and returns to A; sensors follow the server, and the password is neither stored, returned nor logged. |
+| `it/SecureUsernameConnectionIT` | integration | Certificate trust, the encrypted connection and username login; checks the password never appears. |
+| `it/DemoServerFixture` | helper | Starts and stops the demo server on a free port with its own temporary folders. |
+
+Unit tests run with `./mvnw test`. `./mvnw verify` also runs the `*IT` integration tests.
+
+### Threads
+
+Milo's own threads must never block, so each kind of work runs on a named thread of the client's
+own:
+
+| Thread | Work |
+|---|---|
+| `opcua-connection` | Connecting, reconnect handling, connection events. |
+| `opcua-discovery` | Crawls, periodic rescans, live-value checks. |
+| `opcua-subscription-control` | Creating, deleting and re-creating the subscription and its MonitoredItems. |
+| `opcua-data` | Turning notifications into readings and publishing them. |
+| `sse-broadcast` | Writing events to the browsers. |
+
+---
+
+## 3. The demo server: `demo-server/`
+
+| File | Purpose |
+|---|---|
+| `DemoServerApplication.java` | Entry point (a plain Spring Boot application with no web server). |
+| `DemoServerSettings.java`, `resources/demo-server.yml` | Port, advertised host names, update and communication-error intervals. |
+| `DemoOpcUaServer.java` | The Milo server setup: endpoints (None and Basic256Sha256), the certificate, users, start and stop. |
+| `SensorNamespace.java` | The simulated address space: BACnet devices and a Plant boiler as sensors, Favorites with a reference cycle, and decoys (Setpoint, PollRate, SiteName). Also provides `addRuntimeSensor` and `removeRuntimeNodes`, with model change events, for the tests. |
+| `AutoTrustCertificateValidator.java` | Trusts every client certificate and logs a warning that this is not for production. |

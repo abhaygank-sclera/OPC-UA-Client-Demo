@@ -1,0 +1,114 @@
+spring:
+  application:
+    name: opcua-sensor-client
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: always
+  mvc:
+    async:
+      request-timeout: -1 # SSE streams stay open
+
+server:
+  port: 8080
+  shutdown: graceful
+
+opcua:
+  endpoint-url: opc.tcp://localhost:4840/demo
+  security-policy: None            # None | Basic256Sha256 | Aes128_Sha256_RsaOaep | Aes256_Sha256_RsaPss
+  security-mode: None              # None | Sign | SignAndEncrypt
+  application-name: SensorDemoClient
+  application-uri: urn:demo:sensor-client
+  security-dir: ./security/client
+  keystore-password: changeit
+  trust-all-server-certs: false    # true only for local experiments
+  rewrite-endpoint-url: true       # use host:port of endpoint-url instead of what the server advertises
+  request-timeout-ms: 10000
+  session-timeout-ms: 120000
+  identity:
+    type: anonymous                # anonymous | username
+    username:
+    password:
+  # The Connect dialog of the web page (and POST /api/connection/connect) can point the client at
+  # another server. That choice is remembered in connection-file, without the password, and used
+  # after a restart instead of endpoint-url; "Use configured default" in the dialog goes back to
+  # endpoint-url. The web API has no authentication: set false where untrusted users reach the port.
+  allow-endpoint-change: true
+  connection-file: ./data/connection.json
+  reconnect:
+    initial-delay-ms: 1000
+    max-delay-ms: 30000
+  discovery:
+    browse-roots: ["i=85"]         # ObjectsFolder; narrow it for big servers, e.g. "ns=2;s=BACnet"
+    max-depth: 15
+    skip-namespace-zero: true
+    run-on-startup: true
+    cache-file: ./data/discovered-sensors.json
+    max-references-per-node: 1000
+    browse-batch-size: 50
+    read-batch-size: 500
+    fallback:
+      enabled: false
+      name-pattern: "(?i)temp|humid|co2|pressure|flow|level|pv|value"
+    # Discovery always records every node below the browse roots (Objects, Variables, Methods, ...;
+    # GET /api/nodes). This decides which Variables are monitored: true = every readable Variable,
+    # whatever its name, type or DataType (a generic client); false = only those that look like
+    # sensors (AnalogItemType and other DataItemTypes, EngineeringUnits/EURange, name heuristic).
+    include-all-variables: true
+    # Subtrees to skip, as browse-path globs: * = within one segment, ** = any depth.
+    #   e.g. ["Objects/ComplianceNodes", "**/Alarms"]
+    exclude-paths: []
+    # Keeping the sensor set up to date while running:
+    rescan-interval: 30s           # crawl again this often; added/removed nodes appear without a restart (0 = off)
+    watch-model-changes: true      # also rescan ~1 s after the server sends a GeneralModelChangeEvent
+    # Only variables with a live value: numeric/boolean scalars whose value or source timestamp changes.
+    # Leaves out static configuration, set points and test data, wherever they are and whatever their type.
+    live-values-only: false
+    live-value-window: 5s          # how long a newly found variable is watched for a change
+  subscription:
+    publishing-interval-ms: 1000
+    max-keep-alive-count: 10
+    lifetime-count: 30
+    max-notifications-per-publish: 0
+    priority: 0
+    sampling-interval-ms: 500
+    queue-size: 1
+    discard-oldest: true
+    trigger: StatusValue           # Status | StatusValue | StatusValueTimestamp
+    deadband-type: Absolute        # None | Absolute | Percent
+    deadband-value: 0.1
+    batch-size: 500                # MonitoredItems per CreateMonitoredItems call
+    max-monitored-items: 10000     # never monitor more than this many variables (protects client and server)
+    history-size: 500
+    stale-check-interval-ms: 2000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+      show-components: always
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    description: OPC UA sensor client demo (Eclipse Milo ${milo.version:1.1.8})
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+logging:
+  level:
+    com.example.opcuademo: INFO
+    org.eclipse.milo: WARN
+    # Logs every TCP reset (e.g. a server restart) as ERROR with a stack trace; the connection
+    # manager already reports the lost session and the reconnect.
+    org.eclipse.milo.opcua.stack.transport.client.uasc.UascClientMessageHandler: OFF

@@ -1,0 +1,46 @@
+# Demo server + client. Web UI: http://localhost:8080
+#   docker compose up --build
+#   CLIENT_PROFILE=secure docker compose up --build    # Basic256Sha256 / SignAndEncrypt / opcuser
+services:
+  demo-server:
+    build:
+      context: .
+      target: demo-server
+    image: opcua-demo/demo-server:latest
+    ports:
+      - "4840:4840"
+    environment:
+      # Host names advertised in the endpoint URLs and the certificate SAN.
+      DEMO_HOSTNAMES: demo-server,localhost
+    volumes:
+      - ./security:/app/security
+
+  opcua-client:
+    build:
+      context: .
+      target: opcua-client
+    image: opcua-demo/opcua-client:latest
+    depends_on:
+      - demo-server
+    ports:
+      - "8080:8080"
+    env_file:
+      # Optional local overrides: every OPCUA_* variable in .env reaches the client,
+      # e.g. OPCUA_DISCOVERY_BROWSE_ROOTS or OPCUA_DISCOVERY_INCLUDE_ALL_VARIABLES.
+      - path: .env
+        required: false
+    extra_hosts:
+      # Lets the container reach an OPC UA server running on the Docker host under the host's own
+      # name (set OPCUA_SERVER_HOST to it, e.g. in .env), so the endpoint URL and the server
+      # certificate's host name stay the same as outside Docker.
+      - "${OPCUA_SERVER_HOST:-host.docker.internal}:host-gateway"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${CLIENT_PROFILE:-local}
+      # Default: the demo-server container. Override (e.g. in .env) to use another server.
+      OPCUA_ENDPOINT_URL: ${OPCUA_ENDPOINT_URL:-opc.tcp://demo-server:4840/demo}
+      # A secure first start needs the server certificate in security/client/pki/trusted/certs
+      # (see README). For a quick secure demo only: OPCUA_TRUST_ALL_SERVER_CERTS=true
+      OPCUA_TRUST_ALL_SERVER_CERTS: ${OPCUA_TRUST_ALL_SERVER_CERTS:-false}
+    volumes:
+      - ./security:/app/security
+      - ./data:/app/data

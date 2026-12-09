@@ -1,0 +1,1979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>OPC UA Client</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --chrome: #e8eaed; --chrome-2: #f4f5f7; --panel: #ffffff; --border: #c3c8cf; --border-soft: #e3e6ea;
+    --title-a: #f8f9fa; --title-b: #e2e5e9; --text: #1d2125; --muted: #5d6570; --accent: #1f6fd1;
+    --accent-text: #ffffff; --accent-soft: #d5e5fa; --hover: #eef4fc; --flash: #ffeea8;
+    --good: #1d7a34; --uncertain: #946200; --bad: #c42b2b; --menu-shadow: 0 4px 14px rgba(0,0,0,.18);
+    --mono: Consolas, "Cascadia Mono", "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --chrome: #26282c; --chrome-2: #2f3236; --panel: #1c1d20; --border: #43474d; --border-soft: #313439;
+      --title-a: #383b40; --title-b: #2e3135; --text: #e2e4e7; --muted: #9ba2aa; --accent: #4f93ea;
+      --accent-text: #0d1117; --accent-soft: #23426a; --hover: #262e3a; --flash: #5b4b0e;
+      --good: #5cc574; --uncertain: #e0b341; --bad: #ff6f6f; --menu-shadow: 0 4px 14px rgba(0,0,0,.5);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 12px/1.35 "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); background: var(--chrome); overflow: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+  .spacer { flex: 1; }
+  svg.ico { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
+
+  /* ---------- frame ---------- */
+  #app {
+    display: grid; height: 100vh;
+    grid-template-rows: 24px 34px minmax(0, 1fr) 5px var(--log, 170px) 22px;
+  }
+  #app.no-log { grid-template-rows: 24px 34px minmax(0, 1fr) 0 0 22px; }
+  #app.no-log #p-log, #app.no-log #log-split { display: none; }
+
+  #menubar { display: flex; align-items: stretch; background: var(--chrome-2); border-bottom: 1px solid var(--border); padding: 0 2px; }
+  .menu { position: relative; }
+  .menu > button { height: 100%; border: 0; background: none; padding: 0 9px; cursor: default; }
+  .menu > button:hover, .menu.open > button { background: var(--accent-soft); }
+  .menu-items { display: none; position: absolute; top: 100%; left: 0; min-width: 220px; z-index: 50; background: var(--panel); border: 1px solid var(--border); box-shadow: var(--menu-shadow); padding: 3px 0; }
+  .menu.open .menu-items { display: block; }
+  .menu-items button, .ctx-menu button { display: flex; width: 100%; gap: 8px; align-items: center; border: 0; background: none; text-align: left; padding: 4px 14px; cursor: default; white-space: nowrap; }
+  .menu-items button:hover, .ctx-menu button:hover { background: var(--accent); color: var(--accent-text); }
+  .menu-items hr, .ctx-menu hr { border: 0; border-top: 1px solid var(--border-soft); margin: 3px 0; }
+  .menu-items .key { margin-left: auto; color: var(--muted); padding-left: 20px; }
+  .menu-items button:hover .key { color: inherit; }
+  #app-title { align-self: center; padding: 0 8px; color: var(--muted); }
+
+  #toolbar { display: flex; align-items: center; gap: 2px; padding: 0 6px; background: var(--chrome); border-bottom: 1px solid var(--border); }
+  .tb { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: 3px; background: none; cursor: default; }
+  .tb:hover:not(:disabled) { border-color: var(--border); background: var(--panel); }
+  .tb:active:not(:disabled) { background: var(--accent-soft); }
+  .tb:disabled { opacity: .45; }
+  .tb-sep { width: 1px; height: 20px; background: var(--border); margin: 0 5px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.CONNECTED { background: var(--good); }
+  .dot.CONNECTING, .dot.RECONNECTING { background: var(--uncertain); }
+  .dot.DISCONNECTED { background: var(--bad); }
+
+  #workspace {
+    display: grid; min-height: 0; padding: 4px 4px 0;
+    grid-template-columns: var(--left, 290px) 5px minmax(0, 1fr) 5px var(--right, 400px);
+  }
+  #col-left, #col-right { display: grid; min-height: 0; min-width: 0; }
+  #col-left { grid-template-rows: var(--project, 128px) 5px minmax(0, 1fr); }
+  #col-right { grid-template-rows: minmax(0, 1fr) 5px var(--refs, 260px); }
+  #app.no-refs #col-right { grid-template-rows: minmax(0, 1fr) 0 0; }
+  #app.no-refs #p-refs, #app.no-refs #refs-split { display: none; }
+  .vsplit { cursor: col-resize; }
+  .hsplit { cursor: row-resize; }
+  .vsplit:hover, .hsplit:hover, .dragging { background: var(--accent-soft); }
+  #p-log { margin: 0 4px; }
+
+  /* ---------- panels ---------- */
+  .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border: 1px solid var(--border); }
+  .panel-title { display: flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 4px 0 7px; background: linear-gradient(var(--title-a), var(--title-b)); border-bottom: 1px solid var(--border); font-weight: 600; white-space: nowrap; overflow: hidden; }
+  .panel-title .sub { font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .panel-title .tb { height: 20px; padding: 0 5px; font-weight: 400; }
+  .panel-title select, .subbar select { height: 20px; padding: 0 2px; border: 1px solid var(--border); background: var(--panel); border-radius: 2px; font-weight: 400; }
+  .panel-body { flex: 1; overflow: auto; min-height: 0; }
+  .placeholder { padding: 14px; color: var(--muted); }
+  .error-text { color: var(--bad); }
+
+  /* ---------- tabs ---------- */
+  .tabs { display: flex; align-items: flex-end; flex: none; height: 26px; padding: 0 4px; background: var(--chrome-2); border-bottom: 1px solid var(--border); }
+  .tab { height: 23px; padding: 0 12px; margin-right: 2px; border: 1px solid transparent; border-bottom: 0; border-radius: 3px 3px 0 0; background: none; cursor: default; white-space: nowrap; }
+  .tab:hover { background: var(--hover); }
+  .tab.active { background: var(--panel); border-color: var(--border); position: relative; top: 1px; font-weight: 600; }
+  .tab .count { font-weight: 400; color: var(--muted); }
+  .tab-page { display: none; flex: 1; flex-direction: column; min-height: 0; }
+  .tab-page.active { display: flex; }
+  .subbar { display: flex; align-items: center; gap: 8px; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap; }
+  .subbar input[type=search] { width: 260px; height: 22px; padding: 0 6px; border: 1px solid var(--border); border-radius: 2px; background: var(--panel); }
+  .subbar label { display: inline-flex; align-items: center; gap: 4px; }
+  .chip { height: 20px; padding: 0 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); cursor: default; }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+
+  /* ---------- grids ---------- */
+  table.grid { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
+  table.grid th { position: sticky; top: 0; z-index: 1; background: var(--chrome-2); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border-soft); padding: 3px 6px; text-align: left; font-weight: 600; white-space: nowrap; user-select: none; cursor: default; }
+  table.grid th.sortable:hover { background: var(--hover); }
+  table.grid th .arrow { color: var(--muted); font-size: 10px; }
+  table.grid td { padding: 2px 6px; border-bottom: 1px solid var(--border-soft); border-right: 1px solid var(--border-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
+  table.grid tbody tr { cursor: default; }
+  table.grid tbody tr:hover { background: var(--hover); }
+  table.grid tbody tr.sel { background: var(--accent-soft); }
+  table.grid td.num { text-align: right; }
+  /* Tables with resizable columns: fixed widths (long NodeIds are cut, full text in the tooltip). */
+  table.grid.fixed { table-layout: fixed; }
+  table.grid.fixed td { max-width: none; }
+  table.grid th .grip { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
+  table.grid th .grip:hover, table.grid th .grip.active { background: var(--accent); opacity: .5; }
+  #refs-body td:nth-child(3) { max-width: 190px; }
+  table.grid td.wrap { white-space: normal; word-break: break-word; }
+  .flash-a { animation: flash-a 1.1s ease-out; }
+  .flash-b { animation: flash-b 1.1s ease-out; }
+  @keyframes flash-a { from { background: var(--flash); } to { background: transparent; } }
+  @keyframes flash-b { from { background: var(--flash); } to { background: transparent; } }
+  .q { display: inline-flex; align-items: center; gap: 4px; }
+  .q::before { font-weight: 700; width: 10px; text-align: center; }
+  .q.good { color: var(--good); } .q.good::before { content: "\2713"; }
+  .q.uncertain { color: var(--uncertain); } .q.uncertain::before { content: "!"; }
+  .q.bad { color: var(--bad); } .q.bad::before { content: "\2715"; }
+  .q.none { color: var(--muted); } .q.none::before { content: "\2013"; }
+
+  /* ---------- address space tree ---------- */
+  #tree { outline: none; padding: 2px 0; min-width: max-content; }
+  .tn { display: flex; align-items: center; gap: 2px; height: 20px; padding-right: 8px; white-space: nowrap; cursor: default; }
+  .tn:hover { background: var(--hover); }
+  .tn .tw { width: 14px; flex: none; text-align: center; color: var(--muted); font-size: 10px; }
+  .tn .ico { margin-right: 3px; }
+  .tn.sel { background: var(--accent-soft); }
+  #tree:focus .tn.sel { background: var(--accent); color: var(--accent-text); }
+  #tree:focus .tn.sel .tw, #tree:focus .tn.sel .live { color: inherit; }
+  .tn .live { margin-left: 6px; font-size: 9px; color: var(--good); }
+  .tn.err .label { color: var(--bad); }
+
+  /* ---------- project ---------- */
+  .proj { padding: 3px 0; }
+  .proj .row { display: flex; align-items: center; gap: 4px; height: 20px; white-space: nowrap; padding-right: 6px; cursor: default; }
+  .proj .row:hover { background: var(--hover); }
+  .proj .detail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+
+  /* ---------- attributes ---------- */
+  #attrs td:first-child { color: var(--muted); width: 38%; }
+  #attrs tr.group td { background: var(--chrome-2); font-weight: 600; color: var(--text); }
+  #attrs tr.group td:first-child { color: var(--text); }
+  #attrs tr.child td:first-child { padding-left: 22px; }
+  #attrs td.bad { color: var(--bad); }
+  #attrs .tw { display: inline-block; width: 12px; color: var(--muted); font-size: 10px; }
+  .attr-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border-soft); }
+  .attr-head .name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ---------- server diagnostics ---------- */
+  .diag { padding: 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 8px; align-content: start; overflow: auto; }
+  .diag .box { border: 1px solid var(--border); background: var(--panel); min-width: 0; }
+  .diag .box h3 { margin: 0; padding: 4px 8px; font-size: 12px; background: linear-gradient(var(--title-a), var(--title-b)); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; }
+  .diag .box.wide { grid-column: 1 / -1; }
+  .kv { width: 100%; border-collapse: collapse; }
+  .kv td { padding: 2px 8px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
+  .kv td:first-child { color: var(--muted); width: 42%; white-space: nowrap; }
+  .kv td:last-child { word-break: break-word; }
+
+  /* ---------- log ---------- */
+  #log td.lvl { width: 64px; }
+  .lvl.ERROR { color: var(--bad); font-weight: 600; }
+  .lvl.WARN { color: var(--uncertain); font-weight: 600; }
+  .lvl.INFO { color: var(--muted); }
+
+  /* ---------- status bar ---------- */
+  #statusbar { display: flex; align-items: center; gap: 0; background: var(--chrome-2); border-top: 1px solid var(--border); padding: 0 4px; white-space: nowrap; overflow: hidden; }
+  #statusbar > span { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-right: 1px solid var(--border); height: 16px; }
+  #statusbar > span:last-child { border-right: 0; }
+  #sb-message { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ---------- popups ---------- */
+  .ctx-menu { position: fixed; z-index: 60; min-width: 200px; background: var(--panel); border: 1px solid var(--border); box-shadow: var(--menu-shadow); padding: 3px 0; }
+  dialog { border: 1px solid var(--border); background: var(--panel); color: var(--text); padding: 0; box-shadow: var(--menu-shadow); min-width: 380px; }
+  dialog::backdrop { background: rgba(0,0,0,.25); }
+  dialog h2 { margin: 0; padding: 6px 10px; font-size: 13px; background: linear-gradient(var(--title-a), var(--title-b)); border-bottom: 1px solid var(--border); }
+  dialog .body { padding: 10px 14px; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border-soft); }
+  dialog .buttons button, dialog .btn { padding: 3px 16px; border: 1px solid var(--border); background: var(--chrome-2); border-radius: 2px; white-space: nowrap; }
+  dialog .buttons button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  dialog button:disabled { opacity: .5; }
+
+  /* ---------- connect dialog ---------- */
+  #connect-dlg { width: min(660px, 94vw); }
+  #connect-dlg .form { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 7px 10px; align-items: center; }
+  #connect-dlg .form > .label { color: var(--muted); }
+  #connect-dlg input[type=text], #connect-dlg input[type=password], #connect-dlg select { width: 100%; height: 24px; padding: 0 6px; border: 1px solid var(--border); border-radius: 2px; background: var(--panel); }
+  #connect-dlg input:disabled, #connect-dlg select:disabled { opacity: .55; }
+  #connect-dlg .url-row { display: flex; gap: 6px; }
+  #connect-dlg .eps { max-height: 172px; overflow: auto; border: 1px solid var(--border); }
+  #connect-dlg .eps tbody tr { cursor: pointer; }
+  #connect-dlg .eps .placeholder { padding: 8px; }
+  #connect-dlg .radios { display: flex; gap: 16px; }
+  #connect-dlg .radios label { display: inline-flex; align-items: center; gap: 4px; }
+  #connect-dlg .hint { margin: 0; color: var(--muted); font-size: 11px; }
+  #connect-dlg .warn { margin: 0; color: var(--uncertain); }
+  #connect-dlg .notes { margin: 10px 0 0; padding-left: 16px; color: var(--muted); font-size: 11px; }
+  #connect-dlg .notes li + li { margin-top: 2px; }
+  #connect-dlg #cd-error { margin: 8px 0 0; }
+  #connect-dlg .locked { margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--border); background: var(--chrome-2); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<!-- Node class icons (drawn for this page). -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 3.5h4.6l1.5 1.6h6.9v8.4h-13z" fill="#e9b949" stroke="#a87b12"/></symbol>
+  <symbol id="i-object" viewBox="0 0 16 16"><path d="M8 1.6l5.8 3v6.8L8 14.4l-5.8-3V4.6z" fill="#5d93d8" stroke="#2c5f9e"/><path d="M2.4 4.7L8 7.6l5.6-2.9M8 7.6v6.6" fill="none" stroke="#cfe0f6" stroke-width="1"/></symbol>
+  <symbol id="i-variable" viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5" fill="#46a35a" stroke="#246b34"/><path d="M4.5 6.5h7M4.5 9.5h4.5" stroke="#eaf7ec" stroke-width="1.4"/></symbol>
+  <symbol id="i-property" viewBox="0 0 16 16"><rect x="3" y="4.5" width="10" height="7" rx="1.2" fill="#9cc8a5" stroke="#5c8f66"/><path d="M5.5 8h5" stroke="#ffffff" stroke-width="1.3"/></symbol>
+  <symbol id="i-method" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="#8f62cf" stroke="#5e3797"/><path d="M9.8 4.6c-1.6-.3-2.3.4-2.5 1.8L6.6 11c-.2 1.2-.8 1.6-1.8 1.4M5.6 7.4h4" fill="none" stroke="#fff" stroke-width="1.3"/></symbol>
+  <symbol id="i-objecttype" viewBox="0 0 16 16"><path d="M8 1.6l5.8 3v6.8L8 14.4l-5.8-3V4.6z" fill="none" stroke="#2c5f9e" stroke-width="1.2"/><path d="M5.5 6h5M8 6v5" stroke="#2c5f9e" stroke-width="1.4"/></symbol>
+  <symbol id="i-variabletype" viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5" fill="none" stroke="#246b34" stroke-width="1.2"/><path d="M5.5 6h5M8 6v4.5" stroke="#246b34" stroke-width="1.4"/></symbol>
+  <symbol id="i-datatype" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="1.5" fill="none" stroke="#b5651d" stroke-width="1.2"/><path d="M5 5.5h6M8 5.5v6" stroke="#b5651d" stroke-width="1.4"/></symbol>
+  <symbol id="i-referencetype" viewBox="0 0 16 16"><path d="M2 8h10M9 4.8L12.4 8 9 11.2" fill="none" stroke="#6b7480" stroke-width="1.6"/><circle cx="3" cy="8" r="1.6" fill="#6b7480"/></symbol>
+  <symbol id="i-view" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.3 6.5-4.3S14.5 8 14.5 8s-2.4 4.3-6.5 4.3S1.5 8 1.5 8z" fill="#f2f2f2" stroke="#4d5763"/><circle cx="8" cy="8" r="2.1" fill="#4d5763"/></symbol>
+  <symbol id="i-server" viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="13" rx="1.2" fill="#d9dee5" stroke="#5b6573"/><path d="M4.5 4.5h7M4.5 7h7M4.5 9.5h7" stroke="#5b6573"/><circle cx="11" cy="12" r="1" fill="#2e8b47"/></symbol>
+  <symbol id="i-project" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.2" fill="#e7ecf3" stroke="#56677d"/><path d="M2 5.5h12" stroke="#56677d"/></symbol>
+  <symbol id="i-discover" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 10.2l3.8 3.8" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3.2H9.8" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-read" viewBox="0 0 16 16"><path d="M8 2v8M4.8 7L8 10.2 11.2 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5" y="5" width="8.5" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 11V2.5h7.5" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="i-locate" viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.2 1.3h5.8v7.7h-11z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8.5" cy="9" r="1.6" fill="currentColor"/></symbol>
+  <symbol id="i-clear" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-connect" viewBox="0 0 16 16"><path d="M6 1.5v3.2M10 1.5v3.2M4.3 4.7h7.4v2.6a3.7 3.7 0 0 1-7.4 0zM8 11v3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="i-disconnect" viewBox="0 0 16 16"><path d="M6 1.5v3.2M10 1.5v3.2M4.3 4.7h7.4v2.6a3.7 3.7 0 0 1-7.4 0zM8 11v3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2 14L14 2" style="stroke: var(--bad)" stroke-width="1.6"/></symbol>
+</svg>
+
+<div id="app">
+  <nav id="menubar">
+    <div class="menu"><button>File</button>
+      <div class="menu-items">
+        <button data-cmd="reload">Reload <span class="key">F5</span></button>
+        <hr>
+        <button data-cmd="api-docs">API documentation (Swagger UI)</button>
+        <button data-cmd="classic">Detailed client view (charts)</button>
+      </div>
+    </div>
+    <div class="menu"><button>View</button>
+      <div class="menu-items">
+        <button data-cmd="tab-da">Data Access View</button>
+        <button data-cmd="tab-inventory">Node Inventory</button>
+        <button data-cmd="tab-server">Server Diagnostics</button>
+        <hr>
+        <button data-cmd="toggle-refs">References panel</button>
+        <button data-cmd="toggle-log">Log window</button>
+        <hr>
+        <button data-cmd="reset-layout">Reset layout</button>
+      </div>
+    </div>
+    <div class="menu"><button>Server</button>
+      <div class="menu-items">
+        <button data-cmd="connect" data-needs="change">Connect…</button>
+        <button data-cmd="disconnect" data-needs="session">Disconnect</button>
+        <hr>
+        <button data-cmd="discover">Run discovery now</button>
+        <button data-cmd="refresh-tree">Refresh address space</button>
+        <hr>
+        <button data-cmd="tab-server">Session, subscription and endpoints</button>
+      </div>
+    </div>
+    <div class="menu"><button>Help</button>
+      <div class="menu-items">
+        <button data-cmd="health">Health (actuator)</button>
+        <button data-cmd="about">About</button>
+      </div>
+    </div>
+    <span class="spacer"></span>
+    <span id="app-title">OPC UA Client</span>
+  </nav>
+
+  <div id="toolbar">
+    <button class="tb" data-cmd="connect" data-needs="change" title="Connect to an OPC UA server: endpoint URL, security and user identity"><svg class="ico"><use href="#i-connect"/></svg>Connect</button>
+    <button class="tb" data-cmd="disconnect" data-needs="session" title="Close the session and stay disconnected"><svg class="ico"><use href="#i-disconnect"/></svg>Disconnect</button>
+    <span class="tb-sep"></span>
+    <button class="tb" data-cmd="discover" title="Crawl the address space again and update the monitored items (POST /api/discovery/run)"><svg class="ico"><use href="#i-discover"/></svg>Discover</button>
+    <button class="tb" data-cmd="refresh-tree" title="Browse the address space again from Root"><svg class="ico"><use href="#i-refresh"/></svg>Refresh</button>
+    <span class="tb-sep"></span>
+    <button class="tb" data-cmd="read" data-needs="node" disabled title="Read the Value attribute of the selected node now (Read service)"><svg class="ico"><use href="#i-read"/></svg>Read</button>
+    <button class="tb" data-cmd="copy" data-needs="node" disabled title="Copy the NodeId of the selected node"><svg class="ico"><use href="#i-copy"/></svg>Copy NodeId</button>
+    <button class="tb" data-cmd="reveal" data-needs="node" disabled title="Show the selected node in the address space tree"><svg class="ico"><use href="#i-locate"/></svg>Show in tree</button>
+    <span class="spacer"></span>
+    <span class="pill" id="conn-pill" title=""><span class="dot" id="conn-dot"></span><span id="conn-text">Starting</span></span>
+  </div>
+
+  <main id="workspace">
+    <section id="col-left">
+      <div class="panel" id="p-project">
+        <div class="panel-title">Project</div>
+        <div class="panel-body"><div class="proj" id="project"></div></div>
+      </div>
+      <div class="hsplit" data-var="--project" data-axis="y" data-sign="1"></div>
+      <div class="panel" id="p-tree">
+        <div class="panel-title">Address Space <span class="spacer"></span>
+          <button class="tb" data-cmd="refresh-tree" title="Refresh"><svg class="ico"><use href="#i-refresh"/></svg></button>
+        </div>
+        <div class="panel-body"><div id="tree" role="tree" tabindex="0" aria-label="Address space"></div></div>
+      </div>
+    </section>
+
+    <div class="vsplit" data-var="--left" data-axis="x" data-sign="1"></div>
+
+    <section class="panel" id="col-center">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="da" role="tab">Data Access View <span class="count" id="da-count"></span></button>
+        <button class="tab" data-tab="inventory" role="tab">Node Inventory <span class="count" id="inv-count"></span></button>
+        <button class="tab" data-tab="server" role="tab">Server Diagnostics</button>
+      </div>
+
+      <div class="tab-page active" id="tab-da">
+        <div class="subbar">
+          <input type="search" id="da-filter" placeholder="Filter by name, NodeId, path or value">
+          <label title="Briefly highlight values that change"><input type="checkbox" id="da-flash" checked> Highlight changes</label>
+          <span class="spacer"></span>
+          <span class="muted" id="da-info"></span>
+        </div>
+        <div class="panel-body">
+          <table class="grid" id="da">
+            <thead><tr>
+              <th class="sortable num" data-key="index"># <span class="arrow"></span></th>
+              <th class="sortable" data-key="server">Server <span class="arrow"></span></th>
+              <th class="sortable" data-key="nodeId">Node Id <span class="arrow"></span></th>
+              <th class="sortable" data-key="name">Display Name <span class="arrow"></span></th>
+              <th class="sortable" data-key="value">Value <span class="arrow"></span></th>
+              <th class="sortable" data-key="dataType">Datatype <span class="arrow"></span></th>
+              <th class="sortable" data-key="source">Source Timestamp <span class="arrow"></span></th>
+              <th class="sortable" data-key="serverTime">Server Timestamp <span class="arrow"></span></th>
+              <th class="sortable" data-key="status">Statuscode <span class="arrow"></span></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+          <div class="placeholder" id="da-empty" hidden></div>
+        </div>
+      </div>
+
+      <div class="tab-page" id="tab-inventory">
+        <div class="subbar">
+          <span id="inv-classes"></span>
+          <input type="search" id="inv-filter" placeholder="Filter by name, path or NodeId">
+          <span class="spacer"></span>
+          <span class="muted" id="inv-info"></span>
+        </div>
+        <div class="panel-body">
+          <table class="grid" id="inv">
+            <thead><tr><th>NodeClass</th><th>Display Name</th><th>Browse Path</th><th>Node Id</th><th>Reference</th><th>TypeDefinition</th><th>Monitored</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <div class="placeholder" id="inv-empty" hidden></div>
+        </div>
+      </div>
+
+      <div class="tab-page" id="tab-server">
+        <div class="diag" id="diag"></div>
+      </div>
+    </section>
+
+    <div class="vsplit" data-var="--right" data-axis="x" data-sign="-1"></div>
+
+    <section id="col-right">
+      <div class="panel" id="p-attrs">
+        <div class="panel-title">Attributes <span class="sub" id="attrs-sub"></span><span class="spacer"></span>
+          <button class="tb" data-cmd="refresh-attrs" data-needs="node" disabled title="Read all attributes again"><svg class="ico"><use href="#i-refresh"/></svg></button>
+        </div>
+        <div class="panel-body" id="attrs-body"><div class="placeholder">Select a node in the address space or the Data Access View.</div></div>
+      </div>
+      <div class="hsplit" id="refs-split" data-var="--refs" data-axis="y" data-sign="-1"></div>
+      <div class="panel" id="p-refs">
+        <div class="panel-title">References <span class="sub" id="refs-sub"></span><span class="spacer"></span>
+          <select id="refs-dir" title="Direction">
+            <option value="both">Forward and inverse</option>
+            <option value="forward">Forward</option>
+            <option value="inverse">Inverse</option>
+          </select>
+        </div>
+        <div class="panel-body" id="refs-body"><div class="placeholder">No node selected.</div></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="hsplit" id="log-split" data-var="--log" data-axis="y" data-sign="-1"></div>
+  <section class="panel" id="p-log">
+    <div class="panel-title">Log <span class="spacer"></span>
+      <select id="log-level" title="Show">
+        <option value="ALL">All messages</option>
+        <option value="WARN">Warnings and errors</option>
+        <option value="ERROR">Errors only</option>
+      </select>
+      <input type="search" id="log-filter" placeholder="Filter" style="height:20px;width:160px;border:1px solid var(--border);background:var(--panel);padding:0 5px;font-weight:400">
+      <label style="font-weight:400;display:inline-flex;gap:3px;align-items:center"><input type="checkbox" id="log-follow" checked> Follow</label>
+      <button class="tb" data-cmd="clear-log" title="Clear the window (the client keeps its log)"><svg class="ico"><use href="#i-clear"/></svg></button>
+    </div>
+    <div class="panel-body" id="log-body">
+      <table class="grid" id="log">
+        <thead><tr><th style="width:150px">Timestamp</th><th>Level</th><th style="width:190px">Source</th><th>Message</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer id="statusbar">
+    <span id="sb-conn"><span class="dot" id="sb-dot"></span><span id="sb-conn-text">Starting</span></span>
+    <span id="sb-items" title="MonitoredItems in the subscription">0 monitored</span>
+    <span id="sb-rate" title="Data change notifications received per second (last 5 s)">0 changes/s</span>
+    <span id="sb-discovery" title="Last discovery run">No discovery yet</span>
+    <span id="sb-stream" title="Server-Sent Events stream from this client">Stream: connecting</span>
+    <span id="sb-message"></span>
+  </footer>
+</div>
+
+<div class="ctx-menu" id="ctx" hidden></div>
+
+<dialog id="about">
+  <h2>About this client</h2>
+  <div class="body">
+    <p style="margin-top:0"><b>OPC UA Client</b>, a web front end of a Spring Boot client built on Eclipse Milo.</p>
+    <p>It discovers every node below the configured browse roots, monitors the readable variables, and lets you browse any node of the server with its attributes and references.</p>
+    <p class="muted" id="about-server"></p>
+    <p><a href="/swagger-ui.html" target="_blank" rel="noopener">REST API</a> &middot; <a href="/actuator/health" target="_blank" rel="noopener">Health</a> &middot; <a href="/client.html" target="_blank" rel="noopener">Detailed client view</a></p>
+  </div>
+  <div class="buttons"><button id="about-close">Close</button></div>
+</dialog>
+
+<dialog id="connect-dlg" aria-labelledby="cd-title">
+  <h2 id="cd-title">Connect to server</h2>
+  <form id="cd-form" autocomplete="off" novalidate>
+    <div class="body">
+      <p class="locked" id="cd-locked" hidden>Changing the server from this page is turned off (<span class="mono">opcua.allow-endpoint-change=false</span>). The client connects to the configured endpoint only.</p>
+      <div class="form">
+        <label class="label" for="cd-url">Endpoint URL</label>
+        <div class="url-row">
+          <input type="text" id="cd-url" class="mono" spellcheck="false" placeholder="opc.tcp://host:port/path">
+          <button type="button" class="btn" id="cd-get" title="Ask the server which endpoints it offers (GetEndpoints)">Get endpoints</button>
+        </div>
+        <span></span>
+        <div class="eps" id="cd-eps" hidden></div>
+        <label class="label" for="cd-policy">Security policy</label>
+        <select id="cd-policy"></select>
+        <label class="label" for="cd-mode">Security mode</label>
+        <select id="cd-mode"></select>
+        <span class="label" id="cd-identity-label">User identity</span>
+        <div class="radios" role="radiogroup" aria-labelledby="cd-identity-label">
+          <label><input type="radio" name="cd-identity" value="anonymous" checked> Anonymous</label>
+          <label><input type="radio" name="cd-identity" value="username"> User name and password</label>
+        </div>
+        <label class="label" for="cd-user">User name</label>
+        <input type="text" id="cd-user" autocomplete="off" spellcheck="false">
+        <label class="label" for="cd-pass">Password</label>
+        <input type="password" id="cd-pass" autocomplete="new-password">
+        <span></span>
+        <p class="warn" id="cd-check" hidden></p>
+      </div>
+      <ul class="notes">
+        <li>The client application opens the connection, not this browser. If the client runs in Docker, <span class="mono">localhost</span> is the container: use the machine name or <span class="mono">host.docker.internal</span>.</li>
+        <li>Sign and SignAndEncrypt need certificate trust on both sides: the server must trust this client's certificate, and the client the server's (<span class="mono">security/client/pki</span>).</li>
+        <li>The server and settings are remembered for the next start. The password is only sent to the OPC UA server and never stored.</li>
+      </ul>
+      <p class="error-text" id="cd-error" role="alert" hidden></p>
+    </div>
+    <div class="buttons">
+      <button type="button" id="cd-default">Use configured default</button>
+      <span class="spacer"></span>
+      <button type="button" id="cd-cancel">Cancel</button>
+      <button type="submit" id="cd-connect" class="primary">Connect</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+'use strict';
+
+// ===================================================================== helpers
+const $ = id => document.getElementById(id);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const enc = s => encodeURIComponent(s);
+const ARRAY_SHOWN = 8;
+const ROOT = { nodeId: 'i=84', browseName: 'Root', displayName: 'Root', nodeClass: 'Object', typeDefinition: 'FolderType', hasChildren: true };
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'ico');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
+  return svg;
+}
+
+/** The icon of a node, from its NodeClass, TypeDefinition and the reference that led to it. */
+function iconFor(n) {
+  switch (n.nodeClass) {
+    case 'Object': return n.typeDefinition === 'FolderType' ? 'folder' : n.typeDefinition === 'ServerType' ? 'server' : 'object';
+    case 'Variable': return n.referenceType === 'HasProperty' || n.typeDefinition === 'PropertyType' ? 'property' : 'variable';
+    case 'Method': return 'method';
+    case 'ObjectType': return 'objecttype';
+    case 'VariableType': return 'variabletype';
+    case 'DataType': return 'datatype';
+    case 'ReferenceType': return 'referencetype';
+    case 'View': return 'view';
+    default: return 'object';
+  }
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  if (!res.ok) {
+    let message = res.status + ' ' + res.statusText;
+    try {
+      const body = await res.json();
+      if (body && body.message) message = body.message;
+    } catch (ignored) { /* not JSON */ }
+    throw new Error(message);
+  }
+  return res.json();
+}
+
+function fmtValue(v) {
+  if (v === null || v === undefined) return 'null';
+  if (Array.isArray(v)) {
+    const shown = v.slice(0, ARRAY_SHOWN).map(fmtValue);
+    return '[' + shown.join(', ') + (v.length > ARRAY_SHOWN ? ', … ' + v.length + ' values' : '') + ']';
+  }
+  if (typeof v === 'object') {
+    const type = v['@type'];
+    const entries = Object.entries(v).filter(([k]) => k !== '@type');
+    return (type ? type + ' ' : '') + '{' + entries.slice(0, 6).map(([k, x]) => k + ': ' + fmtValue(x)).join(', ')
+      + (entries.length > 6 ? ', …' : '') + '}';
+  }
+  if (typeof v === 'number' && !Number.isInteger(v)) return String(+v.toPrecision(12));
+  return String(v);
+}
+
+function fmtTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return String(iso);
+  return d.toLocaleTimeString([], { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+}
+
+function fmtDateTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return isNaN(d) ? String(iso) : d.toLocaleDateString() + ' ' + fmtTime(iso);
+}
+
+function qualityOf(statusName) {
+  if (!statusName) return 'none';
+  if (statusName === 'Good' || statusName.startsWith('Good')) return 'good';
+  if (statusName.startsWith('Uncertain')) return 'uncertain';
+  return 'bad';
+}
+
+function statusEl(statusName, label) {
+  return h('span', { class: 'q ' + qualityOf(statusName), text: label || statusName || '' });
+}
+
+function serverLabel(url) {
+  if (!url) return '';
+  const m = /^opc\.tcp:\/\/([^/]+)(\/.*)?$/.exec(url);
+  if (!m) return url;
+  const segments = (m[2] || '').split('/').filter(Boolean);
+  return segments.length ? segments[segments.length - 1] : m[1];
+}
+
+function message(text, isError) {
+  const el = $('sb-message');
+  el.textContent = text || '';
+  el.className = isError ? 'error-text' : '';
+  el.title = text || '';
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const area = h('textarea', { style: 'position:fixed;opacity:0' });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  message('Copied ' + text);
+}
+
+// ===================================================================== state
+const state = {
+  conn: null,
+  sessionId: null,         // last active session; a new one reloads the tree
+  selected: null,          // { nodeId, displayName, nodeClass, path }
+  sensors: new Map(),      // nodeId -> SensorView, from /api/sensors
+  readingTimes: [],        // receive times of the last notifications, for the rate
+  discovery: null,
+};
+
+// ===================================================================== layout
+const LAYOUT_KEY = 'opcua-client-layout';
+const LAYOUT_DEFAULTS = { '--left': '290px', '--right': '400px', '--project': '128px', '--refs': '260px', '--log': '170px' };
+const app = $('app');
+
+function restoreLayout() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'); } catch (e) { saved = {}; }
+  for (const [k, v] of Object.entries({ ...LAYOUT_DEFAULTS, ...(saved.vars || {}) })) app.style.setProperty(k, v);
+  app.classList.toggle('no-log', saved.noLog === true);
+  app.classList.toggle('no-refs', saved.noRefs === true);
+}
+
+function saveLayout() {
+  const vars = {};
+  for (const k of Object.keys(LAYOUT_DEFAULTS)) vars[k] = app.style.getPropertyValue(k);
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify({ vars, noLog: app.classList.contains('no-log'), noRefs: app.classList.contains('no-refs') }));
+}
+
+// Column widths of the Data Access View and Node Inventory: drag a header edge to resize,
+// double-click it to restore the default. The defaults fit a 1600 px wide window.
+const COLUMNS_KEY = 'opcua-client-columns';
+const COLUMN_DEFAULTS = {
+  da: [36, 88, 120, 135, 140, 88, 92, 92, 80],
+  inv: [84, 140, 185, 160, 100, 130, 70],
+};
+
+function savedColumns() {
+  try { return JSON.parse(localStorage.getItem(COLUMNS_KEY) || '{}'); } catch (e) { return {}; }
+}
+
+function applyColumns(table) {
+  const saved = savedColumns()[table.id] || [];
+  table.querySelectorAll('col').forEach((col, i) => {
+    const width = Number(saved[i]) >= 30 ? Number(saved[i]) : COLUMN_DEFAULTS[table.id][i];
+    col.style.width = width + 'px';
+  });
+}
+
+function saveColumns(table) {
+  const all = savedColumns();
+  all[table.id] = [...table.querySelectorAll('col')].map(col => parseInt(col.style.width, 10));
+  localStorage.setItem(COLUMNS_KEY, JSON.stringify(all));
+}
+
+function resizableColumns(table) {
+  const headers = [...table.querySelectorAll('thead th')];
+  table.prepend(h('colgroup', null, headers.map(() => h('col'))));
+  table.classList.add('fixed');
+  applyColumns(table);
+  const cols = table.querySelectorAll('col');
+  headers.forEach((th, i) => {
+    const grip = h('span', { class: 'grip', title: 'Drag to resize, double-click to reset' });
+    grip.addEventListener('click', e => e.stopPropagation());
+    grip.addEventListener('dblclick', e => {
+      e.stopPropagation();
+      cols[i].style.width = COLUMN_DEFAULTS[table.id][i] + 'px';
+      saveColumns(table);
+    });
+    grip.addEventListener('pointerdown', down => {
+      down.preventDefault();
+      down.stopPropagation();
+      grip.setPointerCapture(down.pointerId);
+      grip.classList.add('active');
+      const startWidth = th.getBoundingClientRect().width;
+      const move = e => { cols[i].style.width = Math.max(30, Math.round(startWidth + e.clientX - down.clientX)) + 'px'; };
+      const up = () => {
+        grip.classList.remove('active');
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        saveColumns(table);
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+    });
+    th.append(grip);
+  });
+}
+
+resizableColumns($('da'));
+resizableColumns($('inv'));
+
+document.querySelectorAll('.vsplit, .hsplit').forEach(splitter => {
+  splitter.addEventListener('mousedown', down => {
+    down.preventDefault();
+    const variable = splitter.dataset.var;
+    const horizontal = splitter.dataset.axis === 'x';
+    const sign = Number(splitter.dataset.sign);
+    const target = splitter.dataset.sign === '1' ? splitter.previousElementSibling : splitter.nextElementSibling;
+    const start = horizontal ? down.clientX : down.clientY;
+    const startSize = horizontal ? target.getBoundingClientRect().width : target.getBoundingClientRect().height;
+    splitter.classList.add('dragging');
+    const move = e => {
+      const delta = ((horizontal ? e.clientX : e.clientY) - start) * sign;
+      const limit = (horizontal ? window.innerWidth : window.innerHeight) * 0.7;
+      app.style.setProperty(variable, Math.max(60, Math.min(limit, startSize + delta)) + 'px');
+    };
+    const up = () => {
+      splitter.classList.remove('dragging');
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      saveLayout();
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  });
+});
+
+// ===================================================================== menus, toolbar, commands
+document.querySelectorAll('.menu > button').forEach(button => {
+  button.addEventListener('click', e => {
+    e.stopPropagation();
+    const menu = button.parentElement;
+    const open = !menu.classList.contains('open');
+    document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'));
+    menu.classList.toggle('open', open);
+  });
+  button.addEventListener('mouseenter', () => {
+    if (document.querySelector('.menu.open') && !button.parentElement.classList.contains('open')) {
+      document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'));
+      button.parentElement.classList.add('open');
+    }
+  });
+});
+
+document.addEventListener('click', e => {
+  document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'));
+  if (!e.target.closest('#ctx')) hideContextMenu();
+  const commandEl = e.target.closest('[data-cmd]');
+  if (commandEl && !commandEl.disabled) run(commandEl.dataset.cmd);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    hideContextMenu();
+    document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'));
+  }
+});
+
+const commands = {
+  reload: () => location.reload(),
+  'api-docs': () => window.open('/swagger-ui.html', '_blank', 'noopener'),
+  classic: () => window.open('/client.html', '_blank', 'noopener'),
+  health: () => window.open('/actuator/health', '_blank', 'noopener'),
+  about: () => { $('about-server').textContent = state.conn ? 'Connected to ' + (state.conn.endpointUrl || state.conn.configuredEndpointUrl) : ''; $('about').showModal(); },
+  'tab-da': () => showTab('da'),
+  'tab-inventory': () => showTab('inventory'),
+  'tab-server': () => showTab('server'),
+  'toggle-log': () => { app.classList.toggle('no-log'); saveLayout(); },
+  'toggle-refs': () => { app.classList.toggle('no-refs'); saveLayout(); },
+  'reset-layout': () => {
+    localStorage.removeItem(LAYOUT_KEY);
+    localStorage.removeItem(COLUMNS_KEY);
+    restoreLayout();
+    applyColumns($('da'));
+    applyColumns($('inv'));
+  },
+  connect: () => openConnectDialog(),
+  disconnect: () => disconnectServer(),
+  discover: runDiscovery,
+  'refresh-tree': () => loadTree(),
+  read: () => state.selected && readValue(state.selected.nodeId),
+  copy: () => state.selected && copyText(state.selected.nodeId),
+  reveal: () => state.selected && revealInTree(state.selected),
+  'refresh-attrs': () => state.selected && loadAttributes(state.selected.nodeId),
+  'clear-log': () => { $('log').tBodies[0].replaceChildren(); },
+};
+
+function run(name) {
+  const command = commands[name];
+  if (command) command();
+}
+
+$('about-close').addEventListener('click', () => $('about').close());
+
+function updateCommandState() {
+  const c = state.conn;
+  const canChange = !!c && c.endpointChangeAllowed !== false;
+  document.querySelectorAll('[data-needs="node"]').forEach(b => { b.disabled = !state.selected; });
+  document.querySelectorAll('[data-needs="change"]').forEach(b => {
+    b.disabled = !c;
+    b.title = b.title.replace(/ \(turned off.*$/, '') + (c && !canChange ? ' (turned off: opcua.allow-endpoint-change=false)' : '');
+  });
+  document.querySelectorAll('[data-needs="session"]').forEach(b => { b.disabled = !canChange || c.state === 'DISCONNECTED'; });
+}
+
+// ===================================================================== context menu
+const ctx = $('ctx');
+
+function showContextMenu(x, y, items) {
+  ctx.replaceChildren(...items.filter(Boolean).map(item => item === '-'
+    ? h('hr')
+    : h('button', { onclick: e => { e.stopPropagation(); hideContextMenu(); item.action(); } }, item.label)));
+  ctx.hidden = false;
+  const rect = ctx.getBoundingClientRect();
+  ctx.style.left = Math.min(x, window.innerWidth - rect.width - 4) + 'px';
+  ctx.style.top = Math.min(y, window.innerHeight - rect.height - 4) + 'px';
+}
+
+function hideContextMenu() { ctx.hidden = true; }
+
+function nodeMenu(node, extra) {
+  const monitored = state.sensors.has(node.nodeId);
+  return [
+    { label: 'Read value', action: () => readValue(node.nodeId) },
+    monitored && { label: 'Show in Data Access View', action: () => { showTab('da'); selectNode(node, 'da'); } },
+    { label: 'Show in address space', action: () => revealInTree(node) },
+    '-',
+    { label: 'Copy NodeId', action: () => copyText(node.nodeId) },
+    ...(extra || []),
+  ];
+}
+
+// ===================================================================== tabs
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.tab-page').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+  if (name === 'inventory' && !inventory.loaded) loadInventory();
+  if (name === 'server') renderDiagnostics();
+}
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
+
+// ===================================================================== selection
+function selectNode(node, source) {
+  state.selected = { nodeId: node.nodeId, displayName: node.displayName || node.browseName || node.nodeId, nodeClass: node.nodeClass, path: node.path };
+  updateCommandState();
+  if (source !== 'tree') tree.markSelected(null);
+  highlightDaRow(node.nodeId, source === 'da');
+  loadAttributes(node.nodeId);
+  loadReferences(node.nodeId);
+}
+
+// ===================================================================== project panel
+function renderProject() {
+  const c = state.conn;
+  const box = $('project');
+  const server = c ? serverLabel(c.endpointUrl || c.configuredEndpointUrl) : 'Server';
+  const stateText = c ? c.state.charAt(0) + c.state.slice(1).toLowerCase() : 'Starting';
+  const security = c ? (c.securityPolicy || 'None') + ' / ' + (c.securityMode || 'None') : '';
+  const identity = c ? (String(c.identityType).toUpperCase() === 'USERNAME' && c.username ? 'User ' + c.username : 'Anonymous') : '';
+  const serverMenu = e => {
+    e.preventDefault();
+    const canChange = c && c.endpointChangeAllowed !== false;
+    showContextMenu(e.clientX, e.clientY, [
+      canChange && { label: 'Connect…', action: openConnectDialog },
+      canChange && c.state !== 'DISCONNECTED' && { label: 'Disconnect', action: disconnectServer },
+      canChange && '-',
+      { label: 'Server Diagnostics', action: () => showTab('server') },
+      { label: 'Copy endpoint URL', action: () => copyText(c.configuredEndpointUrl) },
+    ]);
+  };
+  box.replaceChildren(
+    h('div', { class: 'row', style: 'padding-left:4px' }, h('span', { class: 'muted', text: '▾' }), icon('project'), 'Project'),
+    h('div', { class: 'row', style: 'padding-left:18px' }, h('span', { class: 'muted', text: '▾' }), icon('folder'), 'Servers'),
+    h('div', { class: 'row', style: 'padding-left:32px', title: 'Click: Server Diagnostics · Double-click: Connect… · Right-click: more',
+      onclick: () => showTab('server'), ondblclick: () => openConnectDialog(), oncontextmenu: c ? serverMenu : null },
+      icon('server'), h('b', { text: server }), h('span', { class: 'dot ' + (c ? c.state : '') }), h('span', { class: 'detail', text: stateText })),
+    h('div', { class: 'row', style: 'padding-left:54px' }, h('span', { class: 'detail mono', text: c ? (c.endpointUrl || c.configuredEndpointUrl) : '' })),
+    h('div', { class: 'row', style: 'padding-left:54px' }, h('span', { class: 'detail', text: c ? security + ' · ' + identity : '' })),
+  );
+}
+
+// ===================================================================== connection
+function renderConnection(c) {
+  const previousTarget = state.conn ? state.conn.configuredEndpointUrl : null;
+  if (previousTarget && c.configuredEndpointUrl !== previousTarget) forgetServer(previousTarget, c.configuredEndpointUrl);
+  const previousSession = state.sessionId;
+  if (c.sessionId) state.sessionId = c.sessionId;
+  state.conn = c;
+  updateCommandState();
+  const label = serverLabel(c.endpointUrl || c.configuredEndpointUrl);
+  const stateText = c.state.charAt(0) + c.state.slice(1).toLowerCase();
+  $('conn-dot').className = 'dot ' + c.state;
+  $('sb-dot').className = 'dot ' + c.state;
+  $('conn-text').textContent = stateText + ' · ' + label;
+  $('sb-conn-text').textContent = stateText + (c.state === 'CONNECTED' ? '' : c.lastError ? ': ' + c.lastError : '');
+  $('conn-pill').title = (c.endpointUrl || c.configuredEndpointUrl) + (c.lastError ? '\nLast error: ' + c.lastError : '');
+  document.title = 'OPC UA Client – ' + label;
+  $('app-title').textContent = label;
+  const sub = c.subscription || {};
+  $('sb-items').textContent = (sub.monitoredItems || 0) + ' monitored' + (sub.failedItems ? ', ' + sub.failedItems + ' failed' : '')
+    + (sub.notMonitoredBeyondLimit ? ', ' + sub.notMonitoredBeyondLimit + ' over limit' : '');
+  renderProject();
+  if (c.state === 'CONNECTED' && !tree.loaded) loadTree(); // first connect, or a new server (loadTree runs once at a time)
+  // A new session may belong to a restarted server whose nodes have other identifiers now.
+  else if (c.sessionId && previousSession && c.sessionId !== previousSession && tree.loaded) reloadTree();
+  if (document.querySelector('#tab-server.active')) renderDiagnostics(false);
+}
+
+/**
+ * The client was switched to another server: nothing shown of the old one applies any more. The
+ * tree is loaded again once the new session is active; the monitored items follow from the
+ * "sensors" stream event of the new discovery run.
+ */
+function forgetServer(oldUrl, newUrl) {
+  state.selected = null;
+  state.sessionId = null;
+  updateCommandState();
+  tree.root = null;
+  tree.loaded = false;
+  tree.selectedItem = null;
+  tree.el.replaceChildren(h('div', { class: 'placeholder', text: 'Connecting to ' + newUrl + '…' }));
+  $('attrs-sub').textContent = '';
+  $('refs-sub').textContent = '';
+  $('attrs-body').replaceChildren(h('div', { class: 'placeholder', text: 'Select a node in the address space or the Data Access View.' }));
+  $('refs-body').replaceChildren(h('div', { class: 'placeholder', text: 'No node selected.' }));
+  endpointsCache = null;
+  message('Switched from ' + oldUrl + ' to ' + newUrl);
+}
+
+// ===================================================================== address space tree
+const tree = {
+  el: $('tree'),
+  root: null,
+  loaded: false,
+  loading: null,
+  selectedItem: null,
+
+  item(entry, depth, parent) {
+    const tw = h('span', { class: 'tw', text: entry.hasChildren ? '▸' : '' });
+    const el = h('div', { class: 'tn', role: 'treeitem', style: 'padding-left:' + (3 + depth * 15) + 'px',
+      title: entry.nodeClass + '  ' + entry.nodeId + (entry.typeDefinition ? '\nTypeDefinition: ' + entry.typeDefinition : '')
+        + (entry.referenceType ? '\nReference: ' + entry.referenceType : '') },
+      tw, icon(iconFor(entry)), h('span', { class: 'label', text: entry.displayName || entry.browseName || entry.nodeId }),
+      entry.sensor ? h('span', { class: 'live', title: 'Monitored: values arrive through the subscription', text: '●' }) : null);
+    const box = h('div', { role: 'group', hidden: true });
+    const item = { entry, depth, parent, el, tw, box, kids: [], loaded: false, expanded: false };
+    el._item = item;
+    return item;
+  },
+
+  async expand(item) {
+    if (!item.entry.hasChildren) return;
+    if (!item.loaded) {
+      item.tw.textContent = '…';
+      try {
+        const children = await api('/api/browse?nodeId=' + enc(item.entry.nodeId));
+        item.kids = children.map(c => this.item(c, item.depth + 1, item));
+        item.box.replaceChildren(...item.kids.flatMap(k => [k.el, k.box]));
+        item.loaded = true;
+        item.el.classList.remove('err');
+        if (!children.length) item.entry.hasChildren = false;
+      } catch (e) {
+        item.tw.textContent = '▸';
+        item.el.classList.add('err');
+        message('Browse of ' + item.entry.nodeId + ' failed: ' + e.message, true);
+        return;
+      }
+    }
+    item.expanded = true;
+    item.box.hidden = false;
+    item.tw.textContent = item.entry.hasChildren ? '▾' : '';
+  },
+
+  collapse(item) {
+    item.expanded = false;
+    item.box.hidden = true;
+    item.tw.textContent = item.entry.hasChildren ? '▸' : '';
+  },
+
+  toggle(item) { return item.expanded ? this.collapse(item) : this.expand(item); },
+
+  markSelected(item) {
+    if (this.selectedItem) this.selectedItem.el.classList.remove('sel');
+    this.selectedItem = item;
+    if (item) {
+      item.el.classList.add('sel');
+      item.el.scrollIntoView({ block: 'nearest' });
+    }
+  },
+
+  select(item) {
+    this.markSelected(item);
+    selectNode({ ...item.entry, path: pathOf(item) }, 'tree');
+  },
+
+  visible() { return [...this.el.querySelectorAll('.tn')].filter(el => el.offsetParent !== null).map(el => el._item); },
+};
+
+function pathOf(item) {
+  const names = [];
+  for (let i = item; i; i = i.parent) names.unshift(i.entry.browseName || i.entry.displayName);
+  return names.join('/');
+}
+
+function loadTree() {
+  if (!tree.loading) tree.loading = buildTree().finally(() => { tree.loading = null; });
+  return tree.loading;
+}
+
+async function buildTree() {
+  tree.root = tree.item(ROOT, 0, null);
+  tree.el.replaceChildren(tree.root.el, tree.root.box);
+  tree.selectedItem = null;
+  tree.loaded = false;
+  await tree.expand(tree.root);
+  if (!tree.root.loaded) return;
+  tree.loaded = true;
+  const objects = tree.root.kids.find(k => k.entry.nodeId === 'i=85');
+  if (objects) await tree.expand(objects);
+}
+
+tree.el.addEventListener('click', e => {
+  const row = e.target.closest('.tn');
+  if (!row) return;
+  if (e.target.classList.contains('tw')) tree.toggle(row._item);
+  else tree.select(row._item);
+});
+
+tree.el.addEventListener('dblclick', e => {
+  const row = e.target.closest('.tn');
+  if (!row || e.target.classList.contains('tw')) return;
+  const item = row._item;
+  if (item.entry.hasChildren) tree.toggle(item);
+  else if (state.sensors.has(item.entry.nodeId)) { showTab('da'); highlightDaRow(item.entry.nodeId, true); }
+});
+
+tree.el.addEventListener('contextmenu', e => {
+  const row = e.target.closest('.tn');
+  if (!row) return;
+  e.preventDefault();
+  tree.select(row._item);
+  const item = row._item;
+  showContextMenu(e.clientX, e.clientY, nodeMenu({ ...item.entry, path: pathOf(item) }, [
+    item.entry.hasChildren && { label: 'Refresh children', action: async () => { item.loaded = false; item.expanded = false; await tree.expand(item); } },
+  ]));
+});
+
+tree.el.addEventListener('keydown', e => {
+  const items = tree.visible();
+  if (!items.length) return;
+  const current = tree.selectedItem && items.includes(tree.selectedItem) ? tree.selectedItem : null;
+  const index = current ? items.indexOf(current) : -1;
+  const go = i => { if (items[i]) tree.select(items[i]); };
+  switch (e.key) {
+    case 'ArrowDown': go(Math.min(items.length - 1, index + 1)); break;
+    case 'ArrowUp': go(Math.max(0, index - 1)); break;
+    case 'ArrowRight':
+      if (current && current.entry.hasChildren && !current.expanded) tree.expand(current);
+      else go(index + 1);
+      break;
+    case 'ArrowLeft':
+      if (current && current.expanded) tree.collapse(current);
+      else if (current && current.parent) tree.select(current.parent);
+      break;
+    case 'Enter': if (current) tree.toggle(current); break;
+    case 'Home': go(0); break;
+    case 'End': go(items.length - 1); break;
+    default: return;
+  }
+  e.preventDefault();
+});
+
+/**
+ * Loads the tree again, then re-opens the folders that were open and keeps the selection, where
+ * those nodes still exist. The selected node's attributes and references are read again, so a
+ * node that is gone says so.
+ */
+async function reloadTree() {
+  const expanded = [];
+  (function walk(item) {
+    if (!item || !item.expanded) return;
+    expanded.push(item.entry.nodeId);
+    item.kids.forEach(walk);
+  })(tree.root);
+  const selectedId = tree.selectedItem ? tree.selectedItem.entry.nodeId : null;
+  await loadTree();
+  if (!tree.loaded) return;
+  for (const nodeId of expanded) {
+    const item = findTreeItem(nodeId);
+    if (item && !item.expanded) await tree.expand(item);
+  }
+  const selected = selectedId && findTreeItem(selectedId);
+  if (selected) tree.markSelected(selected);
+  if (state.selected) {
+    loadAttributes(state.selected.nodeId);
+    loadReferences(state.selected.nodeId);
+  }
+  message('New server session: address space reloaded');
+}
+
+/** The loaded tree item of a NodeId, breadth-first, or null. */
+function findTreeItem(nodeId) {
+  const queue = tree.root ? [tree.root] : [];
+  while (queue.length) {
+    const item = queue.shift();
+    if (item.entry.nodeId === nodeId) return item;
+    if (item.loaded) queue.push(...item.kids);
+  }
+  return null;
+}
+
+/** Expands the tree along a browse path such as "Objects/Simulation/Counter" and selects the node. */
+async function revealInTree(node) {
+  let path = node.path;
+  if (!path) {
+    const sensor = state.sensors.get(node.nodeId);
+    path = sensor && sensor.paths && sensor.paths[0];
+  }
+  if (!path && inventory.byId) {
+    const known = inventory.byId.get(node.nodeId);
+    path = known && known.path;
+  }
+  if (!path) { message('The browse path of ' + node.nodeId + ' is not known; it is outside the browse roots.', true); return; }
+  if (!tree.loaded) await loadTree();
+  const segments = path.split('/');
+  let item = tree.root;
+  if (segments[0] === 'Root') segments.shift();
+  for (const name of segments) {
+    await tree.expand(item);
+    const next = item.kids.find(k => k.entry.browseName === name || k.entry.displayName === name);
+    if (!next) { message('"' + name + '" not found while following ' + path, true); break; }
+    item = next;
+  }
+  // The last segment may share its name with a sibling; prefer the exact NodeId.
+  if (item.parent) {
+    const exact = item.parent.kids.find(k => k.entry.nodeId === node.nodeId);
+    if (exact) item = exact;
+  }
+  tree.markSelected(item);
+  tree.el.focus({ preventScroll: true });
+}
+
+// ===================================================================== data access view
+const da = {
+  body: $('da').tBodies[0],
+  rows: new Map(),         // nodeId -> row
+  pending: new Set(),
+  frame: 0,
+  sortKey: 'index',
+  sortDir: 1,
+  flip: false,
+};
+
+function daRow(view, index) {
+  const latest = view.latest;
+  const cells = {
+    index: h('td', { class: 'num muted', text: index + 1 }),
+    server: h('td', { text: state.conn ? serverLabel(state.conn.endpointUrl || state.conn.configuredEndpointUrl) : '' }),
+    nodeId: h('td', { class: 'mono', text: view.nodeId, title: view.nodeId }),
+    name: h('td', { text: view.displayName || view.browseName, title: (view.paths || []).join('\n') }),
+    value: h('td', { class: 'mono' }),
+    dataType: h('td', { text: view.dataType || '', title: view.dataType || '' }),
+    source: h('td', { class: 'mono' }),
+    serverTime: h('td', { class: 'mono' }),
+    status: h('td'),
+  };
+  const tr = h('tr', null, Object.values(cells));
+  const row = { view, latest, tr, cells, index };
+  tr._row = row;
+  writeRow(row, false);
+  return row;
+}
+
+function writeRow(row, flash) {
+  const r = row.latest;
+  const m = row.view.monitoring || {};
+  const c = row.cells;
+  if (r) {
+    const text = fmtValue(r.value) + (r.engineeringUnits ? ' ' + r.engineeringUnits : '');
+    if (c.value.textContent !== text) {
+      c.value.textContent = text;
+      c.value.title = typeof r.value === 'object' && r.value !== null ? JSON.stringify(r.value, null, 1) : text;
+      if (flash) {
+        c.value.classList.remove(da.flip ? 'flash-b' : 'flash-a');
+        c.value.classList.add(da.flip ? 'flash-a' : 'flash-b');
+      }
+    }
+    c.source.textContent = fmtTime(r.sourceTimestamp);
+    c.source.title = r.sourceTimestamp || '';
+    c.serverTime.textContent = fmtTime(r.serverTimestamp);
+    c.serverTime.title = r.serverTimestamp || '';
+    c.status.replaceChildren(statusEl(r.statusCode && r.statusCode.name));
+    c.status.title = r.statusCode ? r.statusCode.name + ' (' + r.statusCode.hex + ')' : '';
+  } else if (m.status === 'FAILED') {
+    c.status.replaceChildren(statusEl(m.error && m.error.name, 'Not monitored: ' + (m.error ? m.error.name : 'failed')));
+  } else if (m.status === 'LIMIT_REACHED') {
+    c.status.replaceChildren(statusEl('Uncertain', 'Not monitored: max-monitored-items'));
+  } else {
+    c.status.replaceChildren(statusEl(null, 'Waiting for a value'));
+  }
+}
+
+async function loadDa() {
+  let list;
+  try {
+    list = await api('/api/sensors');
+  } catch (e) {
+    showDaEmpty('Monitored items could not be loaded: ' + e.message);
+    return;
+  }
+  state.sensors = new Map(list.map(v => [v.nodeId, v]));
+  da.rows.clear();
+  da.pending.clear();
+  list.forEach((view, i) => da.rows.set(view.nodeId, daRow(view, i)));
+  sortDa();
+  filterDa();
+  $('da-count').textContent = '(' + list.length + ')';
+  if (state.selected) highlightDaRow(state.selected.nodeId, false);
+}
+
+function showDaEmpty(text) {
+  $('da-empty').hidden = !text;
+  $('da-empty').textContent = text || '';
+}
+
+function sortKeyOf(row, key) {
+  const r = row.latest;
+  switch (key) {
+    case 'index': return row.index;
+    case 'server': return row.cells.server.textContent;
+    case 'nodeId': return row.view.nodeId;
+    case 'name': return (row.view.displayName || '').toLowerCase();
+    case 'value': return r && typeof r.value === 'number' ? r.value : (r ? fmtValue(r.value) : '');
+    case 'dataType': return row.view.dataType || '';
+    case 'source': return r && r.sourceTimestamp ? Date.parse(r.sourceTimestamp) : 0;
+    case 'serverTime': return r && r.serverTimestamp ? Date.parse(r.serverTimestamp) : 0;
+    case 'status': return r && r.statusCode ? r.statusCode.name : '~';
+    default: return 0;
+  }
+}
+
+function sortDa() {
+  const rows = [...da.rows.values()];
+  rows.sort((a, b) => {
+    const x = sortKeyOf(a, da.sortKey), y = sortKeyOf(b, da.sortKey);
+    if (typeof x === 'number' && typeof y === 'number') return (x - y) * da.sortDir;
+    return String(x).localeCompare(String(y), undefined, { numeric: true }) * da.sortDir;
+  });
+  da.body.replaceChildren(...rows.map(r => r.tr));
+  document.querySelectorAll('#da th').forEach(th => {
+    th.querySelector('.arrow').textContent = th.dataset.key === da.sortKey ? (da.sortDir > 0 ? '▲' : '▼') : '';
+  });
+}
+
+function filterDa() {
+  const needle = $('da-filter').value.trim().toLowerCase();
+  let shown = 0;
+  for (const row of da.rows.values()) {
+    const haystack = needle ? (row.view.displayName + ' ' + row.view.nodeId + ' ' + (row.view.paths || []).join(' ') + ' '
+      + row.cells.value.textContent).toLowerCase() : '';
+    const visible = !needle || haystack.includes(needle);
+    row.tr.hidden = !visible;
+    if (visible) shown++;
+  }
+  $('da-info').textContent = needle ? shown + ' of ' + da.rows.size + ' items' : da.rows.size + ' items';
+  showDaEmpty(da.rows.size === 0
+    ? 'No monitored items yet. Discovery selects the readable variables below the browse roots; use Server › Run discovery now.'
+    : shown === 0 ? 'No item matches the filter.' : '');
+}
+
+function highlightDaRow(nodeId, scroll) {
+  da.body.querySelectorAll('tr.sel').forEach(tr => tr.classList.remove('sel'));
+  const row = da.rows.get(nodeId);
+  if (row) {
+    row.tr.classList.add('sel');
+    if (scroll) row.tr.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function onReading(r) {
+  const now = performance.now();
+  state.readingTimes.push(now);
+  const row = da.rows.get(r.nodeId);
+  if (row) {
+    row.latest = r;
+    da.pending.add(row);
+    if (!da.frame) da.frame = requestAnimationFrame(flushDa);
+  }
+  if (state.selected && state.selected.nodeId === r.nodeId) updateLiveValue(r);
+}
+
+function flushDa() {
+  da.frame = 0;
+  da.flip = !da.flip;
+  const flash = $('da-flash').checked;
+  for (const row of da.pending) writeRow(row, flash);
+  da.pending.clear();
+}
+
+da.body.addEventListener('click', e => {
+  const tr = e.target.closest('tr');
+  if (tr && tr._row) selectNode({ ...tr._row.view, nodeClass: 'Variable', path: (tr._row.view.paths || [])[0] }, 'da');
+});
+da.body.addEventListener('dblclick', e => {
+  const tr = e.target.closest('tr');
+  if (tr && tr._row) revealInTree({ nodeId: tr._row.view.nodeId, path: (tr._row.view.paths || [])[0] });
+});
+da.body.addEventListener('contextmenu', e => {
+  const tr = e.target.closest('tr');
+  if (!tr || !tr._row) return;
+  e.preventDefault();
+  const node = { ...tr._row.view, nodeClass: 'Variable', path: (tr._row.view.paths || [])[0] };
+  selectNode(node, 'da');
+  showContextMenu(e.clientX, e.clientY, nodeMenu(node).filter(i => !i || i.label !== 'Show in Data Access View'));
+});
+document.querySelectorAll('#da th.sortable').forEach(th => th.addEventListener('click', () => {
+  if (da.sortKey === th.dataset.key) da.sortDir = -da.sortDir;
+  else { da.sortKey = th.dataset.key; da.sortDir = 1; }
+  sortDa();
+}));
+let daFilterTimer = 0;
+$('da-filter').addEventListener('input', () => { clearTimeout(daFilterTimer); daFilterTimer = setTimeout(filterDa, 150); });
+
+// ===================================================================== attributes
+let attrRequest = 0;
+const live = { value: null, source: null, server: null, status: null };
+
+function attrRow(name, text, opts = {}) {
+  const valueCell = h('td', { class: (opts.bad ? 'bad ' : '') + (opts.mono ? 'mono ' : '') + 'wrap', text: text == null ? '' : String(text), title: opts.title || null });
+  const tr = h('tr', { class: opts.cls || null }, h('td', { title: opts.nameTitle || null }, opts.twisty || null, name), valueCell);
+  return { tr, valueCell };
+}
+
+async function loadAttributes(nodeId) {
+  const request = ++attrRequest;
+  const body = $('attrs-body');
+  $('attrs-sub').textContent = '';
+  body.replaceChildren(h('div', { class: 'placeholder', text: 'Reading attributes…' }));
+  let d;
+  try {
+    d = await api('/api/nodes/' + enc(nodeId));
+  } catch (e) {
+    if (request === attrRequest) body.replaceChildren(h('div', { class: 'placeholder error-text', text: e.message }));
+    return;
+  }
+  if (request !== attrRequest) return;
+  renderAttributes(d);
+}
+
+function renderAttributes(d) {
+  const body = $('attrs-body');
+  $('attrs-sub').textContent = d.nodeClass || '';
+  live.value = live.source = live.server = live.status = null;
+  const rows = [];
+  for (const a of d.attributes) {
+    if (a.name === 'Value' && d.value) {
+      const v = d.value;
+      const twisty = h('span', { class: 'tw', text: '▾' });
+      const group = attrRow('Value', '', { cls: 'group', twisty });
+      const children = [
+        attrRow('Value', fmtValue(v.value), { mono: true, cls: 'child', title: typeof v.value === 'object' && v.value !== null ? JSON.stringify(v.value, null, 1) : null }),
+        attrRow('DataType', v.dataType || a.dataType, { cls: 'child' }),
+        attrRow('SourceTimestamp', fmtDateTime(v.sourceTimestamp), { mono: true, cls: 'child', title: v.sourceTimestamp }),
+        attrRow('ServerTimestamp', fmtDateTime(v.serverTimestamp), { mono: true, cls: 'child', title: v.serverTimestamp }),
+        attrRow('StatusCode', v.statusCode ? v.statusCode.name + ' (' + v.statusCode.hex + ')' : '', { cls: 'child', bad: v.quality === 'BAD' }),
+      ];
+      live.value = children[0].valueCell; live.source = children[2].valueCell; live.server = children[3].valueCell; live.status = children[4].valueCell;
+      group.tr.addEventListener('click', () => {
+        const open = twisty.textContent === '▾';
+        twisty.textContent = open ? '▸' : '▾';
+        children.forEach(c => { c.tr.hidden = open; });
+      });
+      rows.push(group, ...children);
+      continue;
+    }
+    rows.push(attrRow(a.name, a.text, {
+      bad: !!a.status, mono: a.name === 'NodeId' || a.name === 'DataType' || a.name === 'BrowseName',
+      title: (a.value !== null && typeof a.value === 'object' ? JSON.stringify(a.value, null, 1) : a.text) + (a.dataType ? '\n\nDataType: ' + a.dataType : ''),
+      nameTitle: 'AttributeId ' + a.attributeId + ' · ' + a.dataType,
+    }));
+  }
+  if (d.discovered || d.monitored) {
+    rows.push(attrRow('Client', '', { cls: 'group' }));
+    if (d.discovered) {
+      rows.push(attrRow('Browse path', d.discovered.path, { cls: 'child' }));
+      if (d.discovered.referenceType) rows.push(attrRow('Reached by', d.discovered.referenceType, { cls: 'child' }));
+    }
+    const m = d.monitoring || {};
+    rows.push(attrRow('Monitoring', d.monitored ? (m.status || 'NOT_MONITORED') : 'Not monitored', { cls: 'child', bad: m.status === 'FAILED' }));
+    if (m.revisedSamplingIntervalMs != null) rows.push(attrRow('Sampling interval', m.revisedSamplingIntervalMs + ' ms (revised)', { cls: 'child' }));
+    if (m.revisedQueueSize != null) rows.push(attrRow('Queue size', m.revisedQueueSize + ' (revised)', { cls: 'child' }));
+    if (m.filter) rows.push(attrRow('Filter', m.filter, { cls: 'child' }));
+    if (m.error) rows.push(attrRow('Error', m.error.name + ' (' + m.error.hex + ')', { cls: 'child', bad: true }));
+    const sensor = state.sensors.get(d.nodeId);
+    if (sensor && sensor.detectionReason) rows.push(attrRow('Selected because', sensor.detectionReason, { cls: 'child' }));
+  }
+  body.replaceChildren(
+    h('div', { class: 'attr-head' }, icon(iconFor({ ...d, typeDefinition: d.discovered && d.discovered.typeDefinition, referenceType: d.discovered && d.discovered.referenceType })), h('span', { class: 'name', text: d.displayName || d.browseName || d.nodeId, title: d.nodeId })),
+    h('table', { class: 'grid', id: 'attrs' }, h('thead', null, h('tr', null, h('th', { text: 'Attribute' }), h('th', { text: 'Value' }))),
+      h('tbody', null, rows.map(r => r.tr))));
+}
+
+function updateLiveValue(r) {
+  if (!live.value) return;
+  live.value.textContent = fmtValue(r.value);
+  live.source.textContent = fmtDateTime(r.sourceTimestamp);
+  live.server.textContent = fmtDateTime(r.serverTimestamp);
+  live.status.textContent = r.statusCode ? r.statusCode.name + ' (' + r.statusCode.hex + ')' : '';
+  live.status.classList.toggle('bad', r.quality === 'BAD');
+}
+
+async function readValue(nodeId) {
+  try {
+    const v = await api('/api/nodes/' + enc(nodeId) + '/value');
+    message('Read ' + nodeId + ': ' + fmtValue(v.value) + ' (' + (v.statusCode ? v.statusCode.name : '') + ', source ' + (fmtDateTime(v.sourceTimestamp) || 'no timestamp') + ')',
+      v.quality === 'BAD');
+    if (state.selected && state.selected.nodeId === nodeId) {
+      updateLiveValue({ value: v.value, sourceTimestamp: v.sourceTimestamp, serverTimestamp: v.serverTimestamp, statusCode: v.statusCode, quality: v.quality });
+    }
+  } catch (e) {
+    message('Read of ' + nodeId + ' failed: ' + e.message, true);
+  }
+}
+
+// ===================================================================== references
+let refRequest = 0;
+let currentRefs = [];
+
+async function loadReferences(nodeId) {
+  const request = ++refRequest;
+  $('refs-body').replaceChildren(h('div', { class: 'placeholder', text: 'Browsing…' }));
+  try {
+    const refs = await api('/api/nodes/' + enc(nodeId) + '/references');
+    if (request !== refRequest) return;
+    currentRefs = refs;
+    renderReferences();
+  } catch (e) {
+    if (request === refRequest) $('refs-body').replaceChildren(h('div', { class: 'placeholder error-text', text: e.message }));
+  }
+}
+
+function renderReferences() {
+  const dir = $('refs-dir').value;
+  const refs = currentRefs.filter(r => dir === 'both' || (dir === 'forward') === r.forward);
+  $('refs-sub').textContent = refs.length + (refs.length === currentRefs.length ? '' : ' of ' + currentRefs.length);
+  if (!refs.length) {
+    $('refs-body').replaceChildren(h('div', { class: 'placeholder', text: 'No references.' }));
+    return;
+  }
+  const rows = refs.map(r => {
+    const tr = h('tr', { title: (r.forward ? 'Forward' : 'Inverse') + ' ' + r.referenceType + ' (' + r.referenceTypeId + ')\n' + r.nodeId },
+      h('td', null, h('span', { class: 'muted', text: r.forward ? '→ ' : '← ' }), r.referenceType || r.referenceTypeId),
+      h('td', null, icon(iconFor({ ...r, referenceType: r.referenceType })), ' ', r.displayName || r.browseName || ''),
+      h('td', { class: 'mono', text: r.nodeId }),
+      h('td', { text: r.typeDefinition || '' }));
+    tr._ref = r;
+    return tr;
+  });
+  const table = h('table', { class: 'grid' },
+    h('thead', null, h('tr', null, h('th', { text: 'Reference' }), h('th', { text: 'Target' }), h('th', { text: 'Node Id' }), h('th', { text: 'TypeDefinition' }))),
+    h('tbody', null, rows));
+  table.addEventListener('dblclick', e => {
+    const tr = e.target.closest('tr');
+    if (tr && tr._ref) selectNode(tr._ref, 'refs');
+  });
+  table.addEventListener('contextmenu', e => {
+    const tr = e.target.closest('tr');
+    if (!tr || !tr._ref) return;
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, [
+      { label: 'Select target', action: () => selectNode(tr._ref, 'refs') },
+      { label: 'Read target value', action: () => readValue(tr._ref.nodeId) },
+      '-',
+      { label: 'Copy target NodeId', action: () => copyText(tr._ref.nodeId) },
+    ]);
+  });
+  $('refs-body').replaceChildren(table);
+}
+$('refs-dir').addEventListener('change', renderReferences);
+
+// ===================================================================== node inventory
+const INVENTORY_SHOWN = 2000;
+const inventory = { loaded: false, data: null, byId: null, nodeClass: null };
+
+async function loadInventory() {
+  $('inv-empty').hidden = false;
+  $('inv-empty').textContent = 'Loading the inventory…';
+  try {
+    inventory.data = await api('/api/nodes?limit=100000');
+  } catch (e) {
+    $('inv-empty').textContent = 'The inventory could not be loaded: ' + e.message;
+    return;
+  }
+  inventory.loaded = true;
+  inventory.byId = new Map(inventory.data.nodes.map(n => [n.nodeId, n]));
+  $('inv-count').textContent = '(' + inventory.data.total + ')';
+  renderInventoryClasses();
+  renderInventory();
+}
+
+function renderInventoryClasses() {
+  const classes = Object.entries(inventory.data.byClass || {});
+  const chip = (label, value, count) => h('button', { class: 'chip' + (inventory.nodeClass === value ? ' on' : ''),
+    onclick: () => { inventory.nodeClass = value; renderInventoryClasses(); renderInventory(); } }, label + ' ' + count);
+  $('inv-classes').replaceChildren(chip('All', null, inventory.data.total), ...classes.map(([k, n]) => [' ', chip(k, k, n)]).flat());
+}
+
+function renderInventory() {
+  const needle = $('inv-filter').value.trim().toLowerCase();
+  const matching = inventory.data.nodes.filter(n => (!inventory.nodeClass || n.nodeClass === inventory.nodeClass)
+    && (!needle || (n.displayName + ' ' + n.path + ' ' + n.nodeId).toLowerCase().includes(needle)));
+  const shown = matching.slice(0, INVENTORY_SHOWN);
+  const rows = shown.map(n => {
+    const tr = h('tr', null,
+      h('td', null, icon(iconFor(n)), ' ', n.nodeClass),
+      h('td', { text: n.displayName, title: n.displayName }),
+      h('td', { text: n.path, title: n.path }),
+      h('td', { class: 'mono', text: n.nodeId, title: n.nodeId }),
+      h('td', { text: n.referenceType || '', title: n.referenceType || '' }),
+      h('td', { text: n.typeDefinition || '', title: n.typeDefinition || '' }),
+      h('td', null, n.monitored ? statusEl('Good', 'Yes') : h('span', { class: 'muted', text: n.nodeClass === 'Variable' ? 'No' : '–' })));
+    tr._node = n;
+    return tr;
+  });
+  $('inv').tBodies[0].replaceChildren(...rows);
+  const discovered = inventory.data.discoveredAt ? ' · discovered ' + fmtDateTime(inventory.data.discoveredAt) : '';
+  $('inv-info').textContent = (matching.length > shown.length ? 'Showing ' + shown.length + ' of ' + matching.length : matching.length)
+    + ' matching · ' + inventory.data.total + ' nodes' + discovered;
+  $('inv-empty').hidden = matching.length > 0;
+  $('inv-empty').textContent = inventory.data.total === 0 ? 'No nodes discovered yet.' : 'No node matches.';
+}
+
+$('inv').tBodies[0].addEventListener('click', e => {
+  const tr = e.target.closest('tr');
+  if (!tr || !tr._node) return;
+  $('inv').tBodies[0].querySelectorAll('tr.sel').forEach(r => r.classList.remove('sel'));
+  tr.classList.add('sel');
+  selectNode(tr._node, 'inventory');
+});
+$('inv').tBodies[0].addEventListener('dblclick', e => {
+  const tr = e.target.closest('tr');
+  if (tr && tr._node) revealInTree(tr._node);
+});
+$('inv').tBodies[0].addEventListener('contextmenu', e => {
+  const tr = e.target.closest('tr');
+  if (!tr || !tr._node) return;
+  e.preventDefault();
+  selectNode(tr._node, 'inventory');
+  showContextMenu(e.clientX, e.clientY, nodeMenu(tr._node));
+});
+let invFilterTimer = 0;
+$('inv-filter').addEventListener('input', () => { clearTimeout(invFilterTimer); invFilterTimer = setTimeout(() => inventory.loaded && renderInventory(), 150); });
+
+// ===================================================================== server diagnostics
+let endpointsCache = null;
+
+function kv(rows) {
+  return h('table', { class: 'kv' }, h('tbody', null, rows.filter(Boolean).map(([k, v]) => h('tr', null, h('td', { text: k }), h('td', null, v instanceof Node ? v : (v == null || v === '' ? '–' : String(v)))))));
+}
+
+function box(title, content, wide, extra) {
+  return h('div', { class: 'box' + (wide ? ' wide' : '') }, h('h3', null, title, h('span', { class: 'spacer' }), extra || null), content);
+}
+
+async function renderDiagnostics(withEndpoints = true) {
+  const target = $('diag');
+  let c = state.conn, discovery = null;
+  try {
+    [c, discovery] = await Promise.all([api('/api/connection'), api('/api/discovery')]);
+    if (state.conn && state.conn.configuredEndpointUrl !== c.configuredEndpointUrl) forgetServer(state.conn.configuredEndpointUrl, c.configuredEndpointUrl);
+    state.conn = c;
+    state.discovery = discovery;
+  } catch (e) {
+    target.replaceChildren(h('div', { class: 'placeholder error-text', text: e.message }));
+    return;
+  }
+  if (withEndpoints || !endpointsCache) {
+    try { endpointsCache = await api('/api/endpoints'); } catch (e) { endpointsCache = { error: e.message }; }
+  }
+  const sub = c.subscription || {};
+  const s = discovery.lastSummary;
+  const session = box('Session', kv([
+    ['State', h('span', null, h('span', { class: 'dot ' + c.state, style: 'display:inline-block;margin-right:5px' }), c.state)],
+    ['Endpoint URL', h('span', { class: 'mono', text: c.configuredEndpointUrl })],
+    c.endpointUrl && c.endpointUrl !== c.configuredEndpointUrl && ['Selected endpoint', h('span', { class: 'mono', text: c.endpointUrl })],
+    ['Chosen in', c.targetSource === 'web UI' ? 'the Connect dialog (remembered for the next start)' : 'the configuration (opcua.endpoint-url)'],
+    c.targetSource === 'web UI' && ['Configured default', h('span', { class: 'mono', text: c.defaultEndpointUrl })],
+    ['Security policy', c.securityPolicy], ['Security mode', c.securityMode],
+    ['User identity', c.identityType + (c.username ? ' (' + c.username + ')' : '')],
+    ['Application URI', c.applicationUri], ['Session name', c.sessionName], ['Session id', c.sessionId],
+    ['Connected since', fmtDateTime(c.connectedSince)], ['Reconnects', c.reconnects],
+    ['Server started', c.serverStartTime ? fmtDateTime(c.serverStartTime) : 'not reported'],
+    c.lastError && ['Last error', h('span', { class: 'error-text', text: c.lastError })],
+    c.nextRetryAt && ['Next retry', fmtDateTime(c.nextRetryAt)],
+  ]), false,
+    c.endpointChangeAllowed !== false && h('button', { class: 'tb', 'data-cmd': 'connect', title: 'Connect to another server or with other settings' }, icon('connect'), 'Connect…'));
+  const subscription = box('Subscription', kv([
+    ['Subscription id', sub.subscriptionId],
+    ['Publishing interval', (sub.revisedPublishingIntervalMs ?? '–') + ' ms (requested ' + sub.requestedPublishingIntervalMs + ')'],
+    ['Lifetime count', (sub.revisedLifetimeCount ?? '–') + ' (requested ' + sub.requestedLifetimeCount + ')'],
+    ['Max keep-alive count', (sub.revisedMaxKeepAliveCount ?? '–') + ' (requested ' + sub.requestedMaxKeepAliveCount + ')'],
+    ['Sampling interval', sub.samplingIntervalMs + ' ms, queue size ' + sub.queueSize],
+    ['Filter', sub.trigger + ', ' + (sub.deadbandType === 'None' ? 'no deadband' : sub.deadbandType + ' deadband ' + sub.deadbandValue)],
+    ['Monitored items', sub.monitoredItems + (sub.failedItems ? ', ' + sub.failedItems + ' failed' : '')],
+    ['Limit', sub.maxMonitoredItems + ' items' + (sub.notMonitoredBeyondLimit ? ', ' + sub.notMonitoredBeyondLimit + ' variables over the limit' : '')],
+    ['Notifications received', sub.notificationsReceived],
+    ['Last keep-alive', fmtDateTime(sub.lastKeepAliveAt)], ['Last notification', fmtDateTime(sub.lastNotificationAt)],
+    ['Stale', sub.stale ? h('span', { class: 'error-text', text: 'yes' }) : 'no'],
+    ['Re-created / transferred', sub.recreations + ' / ' + sub.transfers],
+  ]));
+  const byClass = s && s.nodesByClass ? Object.entries(s.nodesByClass).map(([k, n]) => k + ' ' + n).join(', ') : '';
+  const discoveryBox = box('Discovery', kv([
+    ['Status', discovery.running ? 'running' : 'idle'],
+    ['Data source', discovery.sensorSource],
+    s && ['Last run', fmtDateTime(s.startedAt) + ' (' + s.trigger + ', ' + s.durationMs + ' ms)'],
+    s && ['Browse roots', (s.browseRoots || []).join(', ')],
+    s && ['Nodes found', s.nodesFound + (byClass ? ' – ' + byClass : '')],
+    s && ['Variables', s.variablesSeen + ' seen, ' + s.sensorsFound + ' selected for monitoring'],
+    s && ['Crawl', s.nodesBrowsed + ' nodes browsed, ' + s.referencesSeen + ' references, depth ' + s.maxDepthReached + ', '
+      + s.browseCalls + ' Browse + ' + s.browseNextCalls + ' BrowseNext calls'],
+    s && s.errors && s.errors.length && ['Errors', h('span', { class: 'error-text', text: s.errors.join('\n') })],
+    discovery.lastFailure && ['Last failure', h('span', { class: 'error-text', text: discovery.lastFailure })],
+    discovery.changeDetection && ['Model change events', discovery.changeDetection.modelChangeEvents],
+  ]), false, h('button', { class: 'tb', 'data-cmd': 'discover', title: 'Run discovery now' }, icon('discover'), 'Run now'));
+  const namespaces = box('Namespace array', h('table', { class: 'grid' },
+    h('thead', null, h('tr', null, h('th', { text: 'Index' }), h('th', { text: 'Namespace URI' }))),
+    h('tbody', null, (c.namespaceArray || []).map((uri, i) => h('tr', null, h('td', { class: 'num', text: i }), h('td', { class: 'mono', text: uri }))))));
+  let endpoints;
+  if (endpointsCache && endpointsCache.error) {
+    endpoints = h('div', { class: 'placeholder error-text', text: endpointsCache.error });
+  } else {
+    endpoints = h('table', { class: 'grid' },
+      h('thead', null, h('tr', null, ['Endpoint URL', 'Security policy', 'Mode', 'Level', 'User tokens'].map(t => h('th', { text: t })))),
+      h('tbody', null, (endpointsCache || []).map(e => h('tr', null,
+        h('td', { class: 'mono', text: e.endpointUrl }), h('td', { text: e.securityPolicy }), h('td', { text: e.securityMode }),
+        h('td', { class: 'num', text: e.securityLevel }), h('td', { text: (e.userTokenTypes || []).join(', ') })))));
+  }
+  target.replaceChildren(session, subscription, discoveryBox, namespaces,
+    box('Server endpoints (GetEndpoints)', endpoints, true,
+      h('button', { class: 'tb', title: 'Call GetEndpoints again', onclick: async () => {
+        try { endpointsCache = await api('/api/endpoints?refresh=true'); } catch (e) { endpointsCache = { error: e.message }; }
+        renderDiagnostics(false);
+      } }, icon('refresh'), 'Refresh')),
+    h('div', { class: 'box wide' }, h('div', { class: 'placeholder' }, 'Traffic charts, readings by quality and the per-item details are in the ',
+      h('a', { href: '/client.html', target: '_blank', rel: 'noopener', text: 'detailed client view' }), '.')));
+}
+
+// ===================================================================== discovery
+async function runDiscovery() {
+  message('Discovery running…');
+  document.querySelectorAll('[data-cmd="discover"]').forEach(b => { b.disabled = true; });
+  try {
+    const result = await api('/api/discovery/run', { method: 'POST' });
+    const s = result.summary;
+    message('Discovery finished in ' + s.durationMs + ' ms: ' + s.nodesFound + ' nodes, ' + s.sensorsFound + ' variables monitored ('
+      + s.sensorsAdded + ' added, ' + s.sensorsRemoved + ' removed)');
+    showDiscovery(s);
+    await loadDa();
+    if (inventory.loaded) loadInventory();
+    if (document.querySelector('#tab-server.active')) renderDiagnostics(false);
+  } catch (e) {
+    message('Discovery failed: ' + e.message, true);
+  } finally {
+    document.querySelectorAll('[data-cmd="discover"]').forEach(b => { b.disabled = false; });
+  }
+}
+
+function showDiscovery(s) {
+  if (!s) return;
+  $('sb-discovery').textContent = 'Discovery ' + fmtTime(s.startedAt) + ': ' + s.nodesFound + ' nodes, ' + s.sensorsFound + ' monitored';
+}
+
+async function loadDiscoveryStatus() {
+  try {
+    const d = await api('/api/discovery');
+    state.discovery = d;
+    showDiscovery(d.lastSummary);
+  } catch (e) { /* the status bar keeps its text */ }
+}
+
+// ===================================================================== connect dialog
+// Endpoint URL, security policy and mode, and user identity, like the "Add server" dialog of a
+// desktop OPC UA client. "Get endpoints" asks the server what it offers (GetEndpoints, unsecured);
+// a click on an offered endpoint takes over its policy and mode. The client application connects,
+// remembers the choice without the password, and reports progress through the live stream.
+const POLICIES = ['None', 'Basic128Rsa15', 'Basic256', 'Basic256Sha256', 'Aes128_Sha256_RsaOaep', 'Aes256_Sha256_RsaPss'];
+const MODES = ['None', 'Sign', 'SignAndEncrypt'];
+const TOKEN_NAMES = { anonymous: 'Anonymous', username: 'UserName' };
+const OPC_URL = /^opc\.tcp:\/\/[^\s/]+(\/\S*)?$/i;
+const cd = { dialog: $('connect-dlg'), endpoints: null, endpointsUrl: null, busy: false };
+
+$('cd-policy').replaceChildren(...POLICIES.map(p => h('option', { value: p, text: p })));
+$('cd-mode').replaceChildren(...MODES.map(m => h('option', { value: m, text: m })));
+
+const cdLocked = () => !!state.conn && state.conn.endpointChangeAllowed === false;
+const cdIdentity = () => document.querySelector('input[name="cd-identity"]:checked').value;
+
+function cdError(text) {
+  $('cd-error').textContent = text || '';
+  $('cd-error').hidden = !text;
+}
+
+/** Enables the inputs that apply: nothing while locked or busy, user and password only for that identity. */
+function cdSyncInputs() {
+  const off = cdLocked() || cd.busy;
+  const user = cdIdentity() === 'username';
+  cd.dialog.querySelectorAll('input, select').forEach(el => { el.disabled = off; });
+  $('cd-user').disabled = off || !user;
+  $('cd-pass').disabled = off || !user;
+  $('cd-get').disabled = off;
+  $('cd-connect').disabled = off;
+  $('cd-default').disabled = off || !state.conn || state.conn.targetSource !== 'web UI';
+}
+
+function openConnectDialog() {
+  const c = state.conn || {};
+  $('cd-locked').hidden = !cdLocked();
+  $('cd-url').value = c.configuredEndpointUrl || '';
+  $('cd-policy').value = POLICIES.includes(c.securityPolicy) ? c.securityPolicy : 'None';
+  $('cd-mode').value = MODES.includes(c.securityMode) ? c.securityMode : 'None';
+  const user = String(c.identityType).toUpperCase() === 'USERNAME';
+  document.querySelectorAll('input[name="cd-identity"]').forEach(r => { r.checked = r.value === (user ? 'username' : 'anonymous'); });
+  $('cd-user').value = c.username || '';
+  $('cd-pass').value = '';
+  $('cd-default').title = 'Connect to ' + (c.defaultEndpointUrl || 'the configured endpoint')
+    + ' with the configured settings and forget the server chosen here';
+  cd.busy = false;
+  cdError(null);
+  cdSyncInputs();
+  cd.endpoints = null;
+  renderEndpointChoices();
+  cd.dialog.showModal();
+  if (!cdLocked()) {
+    $('cd-url').focus();
+    // The current server is reachable: list its endpoints right away.
+    if (c.state === 'CONNECTED' && $('cd-url').value) getEndpointsForDialog();
+  }
+}
+
+async function getEndpointsForDialog() {
+  const url = $('cd-url').value.trim();
+  if (!OPC_URL.test(url)) { cdError('The endpoint URL must look like opc.tcp://host:port/path'); $('cd-url').focus(); return; }
+  cdError(null);
+  const box = $('cd-eps');
+  box.hidden = false;
+  box.replaceChildren(h('div', { class: 'placeholder', text: 'Calling GetEndpoints on ' + url + '…' }));
+  $('cd-get').disabled = true;
+  try {
+    const list = await api('/api/endpoints?refresh=true&url=' + enc(url));
+    if ($('cd-url').value.trim() !== url) return; // the URL was edited meanwhile
+    cd.endpoints = list;
+    cd.endpointsUrl = url;
+    renderEndpointChoices();
+  } catch (e) {
+    cd.endpoints = null;
+    box.replaceChildren(h('div', { class: 'placeholder error-text', text: 'GetEndpoints failed: ' + e.message }));
+    cdCheck();
+  } finally {
+    $('cd-get').disabled = cdLocked() || cd.busy;
+  }
+}
+
+/** The offered endpoints, most secure first; the one matching policy and mode is highlighted. */
+function renderEndpointChoices() {
+  const box = $('cd-eps');
+  if (!cd.endpoints) { box.hidden = true; box.replaceChildren(); cdCheck(); return; }
+  box.hidden = false;
+  const policy = $('cd-policy').value;
+  const mode = $('cd-mode').value;
+  const rows = [...cd.endpoints].sort((a, b) => b.securityLevel - a.securityLevel).map(e => {
+    const known = POLICIES.includes(e.securityPolicy) && MODES.includes(e.securityMode);
+    return h('tr', {
+      class: e.securityPolicy === policy && e.securityMode === mode ? 'sel' : null,
+      title: e.endpointUrl + (known ? '\nClick to use this security policy and mode' : '\nThis client does not support ' + e.securityPolicyUri),
+      onclick: () => {
+        if (!known || cdLocked() || cd.busy) return;
+        $('cd-policy').value = e.securityPolicy;
+        $('cd-mode').value = e.securityMode;
+        renderEndpointChoices();
+      },
+    },
+    h('td', { text: e.securityPolicy }), h('td', { text: e.securityMode }), h('td', { class: 'num', text: e.securityLevel }),
+    h('td', { text: (e.userTokenTypes || []).join(', ') }));
+  });
+  box.replaceChildren(h('table', { class: 'grid' },
+    h('thead', null, h('tr', null, ['Security policy', 'Mode', 'Level', 'User tokens'].map(t => h('th', { text: t })))),
+    h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 4, class: 'muted', text: 'The server returned no endpoints.' })))));
+  const selected = box.querySelector('tr.sel');
+  if (selected) box.scrollTop = Math.max(0, selected.offsetTop - box.clientHeight / 2);
+  cdCheck();
+}
+
+/** Warns when the server, as far as known, offers no endpoint for the chosen settings. */
+function cdCheck() {
+  const note = $('cd-check');
+  const list = cd.endpoints && cd.endpointsUrl === $('cd-url').value.trim() ? cd.endpoints : null;
+  let text = '';
+  if (list) {
+    const policy = $('cd-policy').value;
+    const mode = $('cd-mode').value;
+    const token = TOKEN_NAMES[cdIdentity()];
+    const matching = list.filter(e => e.securityPolicy === policy && e.securityMode === mode);
+    if (!matching.length) text = 'The server offers no endpoint with ' + policy + ' / ' + mode + '.';
+    else if (!matching.some(e => (e.userTokenTypes || []).includes(token))) {
+      text = 'The ' + policy + ' / ' + mode + ' endpoint does not accept ' + (token === 'UserName' ? 'user name and password' : 'anonymous') + ' logins.';
+    }
+  }
+  note.textContent = text;
+  note.hidden = !text;
+}
+
+// Policy None goes with mode None only, and the other way round.
+$('cd-policy').addEventListener('change', () => {
+  if ($('cd-policy').value === 'None') $('cd-mode').value = 'None';
+  else if ($('cd-mode').value === 'None') $('cd-mode').value = 'SignAndEncrypt';
+  renderEndpointChoices();
+});
+$('cd-mode').addEventListener('change', () => {
+  if ($('cd-mode').value === 'None') $('cd-policy').value = 'None';
+  else if ($('cd-policy').value === 'None') $('cd-policy').value = 'Basic256Sha256';
+  renderEndpointChoices();
+});
+document.querySelectorAll('input[name="cd-identity"]').forEach(r => r.addEventListener('change', () => {
+  cdSyncInputs();
+  cdCheck();
+  if (cdIdentity() === 'username') $('cd-user').focus();
+}));
+$('cd-url').addEventListener('input', () => {
+  if (cd.endpoints && cd.endpointsUrl !== $('cd-url').value.trim()) { cd.endpoints = null; renderEndpointChoices(); }
+});
+$('cd-url').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !cd.endpoints) { e.preventDefault(); getEndpointsForDialog(); }
+});
+$('cd-get').addEventListener('click', getEndpointsForDialog);
+$('cd-cancel').addEventListener('click', () => cd.dialog.close());
+cd.dialog.addEventListener('close', () => { $('cd-pass').value = ''; });
+
+async function cdSubmit(path, body, progress) {
+  cd.busy = true;
+  cdSyncInputs();
+  cdError(null);
+  try {
+    const c = await api(path, { method: 'POST', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    cd.dialog.close();
+    message(progress);
+    renderConnection(c);
+  } catch (e) {
+    cdError(e.message);
+  } finally {
+    cd.busy = false;
+    cdSyncInputs();
+  }
+}
+
+$('cd-form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (cdLocked() || cd.busy) return;
+  const identityType = cdIdentity();
+  const body = {
+    endpointUrl: $('cd-url').value.trim(),
+    securityPolicy: $('cd-policy').value,
+    securityMode: $('cd-mode').value,
+    identityType,
+    username: identityType === 'username' ? $('cd-user').value.trim() : null,
+    password: identityType === 'username' ? $('cd-pass').value : null,
+  };
+  if (!OPC_URL.test(body.endpointUrl)) { cdError('The endpoint URL must look like opc.tcp://host:port/path'); $('cd-url').focus(); return; }
+  if (identityType === 'username' && !body.username) { cdError('Enter the user name.'); $('cd-user').focus(); return; }
+  if (identityType === 'username' && !body.password) {
+    cdError('Enter the password. It is never stored, so it is needed for every connect.');
+    $('cd-pass').focus();
+    return;
+  }
+  cdSubmit('/api/connection/connect', body, 'Connecting to ' + body.endpointUrl + '…');
+});
+
+$('cd-default').addEventListener('click', () => {
+  if (cdLocked() || cd.busy) return;
+  cdSubmit('/api/connection/reset', null, 'Connecting to the configured server ' + ((state.conn && state.conn.defaultEndpointUrl) || '') + '…');
+});
+
+async function disconnectServer() {
+  try {
+    renderConnection(await api('/api/connection/disconnect', { method: 'POST' }));
+    message('Disconnecting… Connect reconnects to this or another server.');
+  } catch (e) {
+    message('Disconnect failed: ' + e.message, true);
+  }
+}
+
+// ===================================================================== log
+const log = { body: $('log').tBodies[0], lastSeq: 0, max: 1000 };
+const LEVEL_RANK = { TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4 };
+
+function logVisible(entry) {
+  const level = $('log-level').value;
+  const needle = $('log-filter').value.trim().toLowerCase();
+  const rankOk = level === 'ALL' || (LEVEL_RANK[entry.level] || 0) >= LEVEL_RANK[level];
+  return rankOk && (!needle || (entry.logger + ' ' + entry.message + ' ' + (entry.error || '')).toLowerCase().includes(needle));
+}
+
+function addLog(entry) {
+  if (entry.seq <= log.lastSeq) return;
+  log.lastSeq = entry.seq;
+  const tr = h('tr', { title: entry.thread ? 'Thread ' + entry.thread : null },
+    h('td', { class: 'mono', text: fmtDateTime(entry.time) }),
+    h('td', { class: 'lvl ' + entry.level, text: entry.level }),
+    h('td', { text: entry.logger }),
+    h('td', { class: 'wrap', text: entry.message + (entry.error ? '  – ' + entry.error : '') }));
+  tr._entry = entry;
+  tr.hidden = !logVisible(entry);
+  log.body.append(tr);
+  while (log.body.rows.length > log.max) log.body.deleteRow(0);
+  if ($('log-follow').checked && !tr.hidden) $('log-body').scrollTop = $('log-body').scrollHeight;
+}
+
+function refilterLog() {
+  for (const tr of log.body.rows) tr.hidden = !logVisible(tr._entry);
+  if ($('log-follow').checked) $('log-body').scrollTop = $('log-body').scrollHeight;
+}
+$('log-level').addEventListener('change', refilterLog);
+$('log-filter').addEventListener('input', refilterLog);
+
+async function loadLog() {
+  try {
+    (await api('/api/client-log?limit=500')).forEach(addLog);
+  } catch (e) { /* the stream delivers new lines */ }
+}
+
+// ===================================================================== live stream
+function connectStream() {
+  const source = new EventSource('/api/stream');
+  source.onopen = () => { $('sb-stream').textContent = 'Stream: live'; };
+  source.onerror = () => { $('sb-stream').textContent = 'Stream: reconnecting'; };
+  source.addEventListener('snapshot', e => {
+    const d = JSON.parse(e.data);
+    renderConnection(d.connection);
+    (d.readings || []).forEach(onReading);
+  });
+  source.addEventListener('reading', e => onReading(JSON.parse(e.data)));
+  source.addEventListener('connection', e => renderConnection(JSON.parse(e.data)));
+  source.addEventListener('sensors', async e => {
+    const d = JSON.parse(e.data);
+    message('Monitored items changed (' + d.trigger + '): ' + d.added.length + ' added, ' + d.removed.length + ' removed, '
+      + d.changed.length + ' changed');
+    await loadDa();
+    loadDiscoveryStatus();
+    if (inventory.loaded) loadInventory();
+  });
+  source.addEventListener('log', e => addLog(JSON.parse(e.data)));
+  source.addEventListener('keepalive', () => {
+    api('/api/connection').then(renderConnection).catch(() => {});
+    loadDiscoveryStatus();
+  });
+}
+
+setInterval(() => {
+  const cutoff = performance.now() - 5000;
+  while (state.readingTimes.length && state.readingTimes[0] < cutoff) state.readingTimes.shift();
+  $('sb-rate').textContent = (state.readingTimes.length / 5).toFixed(1) + ' changes/s';
+}, 1000);
+
+// ===================================================================== start
+restoreLayout();
+renderProject();
+updateCommandState();
+(async () => {
+  try { renderConnection(await api('/api/connection')); } catch (e) { message('Connection status unavailable: ' + e.message, true); }
+  await loadDa();
+  loadDiscoveryStatus();
+  loadLog();
+  connectStream();
+  if (!tree.loaded) loadTree();
+})();
+</script>
+</body>
+</html>

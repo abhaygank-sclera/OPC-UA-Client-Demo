@@ -1,0 +1,15 @@
+# build output
+target/
+
+# runtime state: certificates, private keys, PKI folders, discovery cache
+security/
+data/
+
+# machine-specific docker compose overrides
+.env
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store

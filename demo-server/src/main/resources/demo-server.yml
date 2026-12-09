@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: demo-server
+  main:
+    web-application-type: none
+    # Milo's transport threads are daemon threads: keep the JVM alive until it is stopped.
+    keep-alive: true
+    banner-mode: off
+
+demo:
+  bind-address: 0.0.0.0
+  port: 4840
+  path: /demo
+  # Hostnames advertised in GetEndpoints. Empty = machine hostname + localhost.
+  # In docker-compose this is set to the service name via DEMO_HOSTNAMES.
+  hostnames: []
+  security-dir: ./security/server
+  keystore-password: password
+  application-uri: urn:demo:opcua:server
+  application-name: OPC UA Demo Sensor Server
+  # DEMO ONLY: trust every client certificate automatically (logged as a warning).
+  auto-trust-clients: true
+  allow-anonymous: true
+  users:
+    opcuser: opcpass
+  # Namespace URIs registered before the sensor namespace; each moves it one index up (ns=2 -> ns=3),
+  # e.g. to show that a client keeping nsu= NodeIds survives a restart with other indexes.
+  extra-namespaces: []
+  simulation:
+    enabled: true
+    update-interval-ms: 500
+    fan-toggle-seconds: 30
+    comm-error-interval-seconds: 60
+    comm-error-duration-seconds: 10
+
+logging:
+  level:
+    root: INFO
+    org.eclipse.milo: INFO
+    com.example.opcuademo: INFO

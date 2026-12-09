@@ -1,0 +1,12 @@
+# Local demo server without security: no certificates have to be trusted.
+#   mvn -pl opcua-client spring-boot:run -Dspring-boot.run.profiles=local
+opcua:
+  endpoint-url: opc.tcp://localhost:4840/demo
+  security-policy: None
+  security-mode: None
+  identity:
+    type: anonymous
+
+logging:
+  level:
+    com.example.opcuademo: DEBUG

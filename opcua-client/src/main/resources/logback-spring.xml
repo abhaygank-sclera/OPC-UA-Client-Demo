@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Spring Boot's default console logging, plus an in-memory buffer of the client's own log lines
+  (INFO and above) and Milo's warnings for the web UI: GET /api/client-log and the SSE event "log".
+  Levels are still set in application.yml (logging.level.*).
+-->
+<configuration>
+  <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+  <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+  <appender name="ACTIVITY" class="com.example.opcuademo.client.activity.ActivityLogAppender">
+    <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+      <level>INFO</level>
+    </filter>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+  </root>
+  <logger name="com.example.opcuademo.client">
+    <appender-ref ref="ACTIVITY"/>
+  </logger>
+  <logger name="org.eclipse.milo">
+    <appender-ref ref="ACTIVITY"/>
+  </logger>
+</configuration>
