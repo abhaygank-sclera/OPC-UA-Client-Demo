@@ -400,7 +400,7 @@ modelling give markers. `GET /api/devices` and the Devices page (`DeviceClassifi
 | `NAMEPLATE_INTERFACE` | implements a DI or Machinery nameplate interface (HasInterface) | – |
 | `IDENTIFICATION` | has an `Identification` group holding properties | – |
 | `NAMEPLATE_PROPERTIES` | has properties with nameplate names (Manufacturer, SerialNumber, AssetId, …) | – |
-| `VENDOR_TYPE` | has a type from a vendor namespace and owns variables | MyDevice (`MyDeviceType`) |
+| `VENDOR_TYPE` | has a type from a vendor namespace and owns variables, or has devices among its parts (HasComponent), like a boiler made of controllers | MyDevice (`MyDeviceType`) |
 | `STRUCTURE` | is the nearest Object above variables that no device above claims, not a folder | Pump1 |
 
 1. A node below a Variable is metadata of that variable (EngineeringUnits, EURange, TrueState,

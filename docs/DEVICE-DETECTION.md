@@ -251,7 +251,7 @@ Each device records the rule that found it (`detectedBy`). The first matching ru
 | 3 | `NAMEPLATE_INTERFACE` | It, or its ObjectType, has **HasInterface** to IVendorNameplateType, ITagNameplateType or a subtype (e.g. Machinery's nameplate interfaces). | Standard |
 | 4 | `IDENTIFICATION` | It has a child named **Identification** (a FunctionalGroup, a folder or a HasAddIn AddIn) that holds Properties. | Standard name (DI, Machinery) |
 | 5 | `NAMEPLATE_PROPERTIES` | It has Properties whose BrowseNames are nameplate names from IVendorNameplateType / ITagNameplateType (Manufacturer, Model, SerialNumber, ProductInstanceUri, AssetId, …). | Heuristic on standard names |
-| 6 | `VENDOR_TYPE` | Its TypeDefinition comes from a namespace other than 0, is not a folder, event or state-machine type, and is not a known container (e.g. MachineComponentsType); and it owns Properties or DataVariables itself. | Heuristic |
+| 6 | `VENDOR_TYPE` | Its TypeDefinition comes from a namespace other than 0, is not a folder, event or state-machine type, and is not a known container (e.g. MachineComponentsType); and it owns Properties or DataVariables itself, or has devices among its parts (HasComponent, HasOrderedComponent, HasAddIn: an assembly, whose parts then list it as their parent; repeated for assemblies of assemblies). | Heuristic |
 | 7 | `STRUCTURE` | Only for variables that no device above claims: the **nearest Object above the variable that is not a folder or container** (the rule this client uses today). | Fallback |
 
 **Rule 0, configured devices.** For a server whose model says nothing about devices (for example a
@@ -286,7 +286,7 @@ flowchart TD
   I -- yes --> D4[Device: IDENTIFICATION]
   I -- no --> P{Properties with<br/>nameplate names?}
   P -- yes --> D5[Device: NAMEPLATE_PROPERTIES]
-  P -- no --> V{Vendor type that owns<br/>Properties or DataVariables?}
+  P -- no --> V{Vendor type that owns<br/>Properties or DataVariables,<br/>or has devices as parts?}
   V -- yes --> D6[Device: VENDOR_TYPE]
   V -- no --> G{Folder or container?<br/>FolderType, FunctionalGroup,<br/>ParameterSet, MethodSet, SignalSet}
   G -- yes --> T[Pass through: groups for its parent]
@@ -441,6 +441,12 @@ the algorithm onto the code and lists where the implementation differs from the 
 * **Rule 6 leaves out DI and Machinery types.** Their other types (FunctionalGroupType,
   MachineComponentsType, AddIn types) are not devices, and their device types are covered by
   rules 1–3.
+* **Rule 6 also finds assemblies.** A vendor-typed Object that owns no variable itself but has
+  devices among its parts (HasComponent and subtypes) is their parent device, e.g. the OPC
+  Foundation sample server's `Boiler #1` above its controllers and transmitters. Only parts
+  reached by such a reference count, so an Object that merely organizes devices is not one; and
+  only the reference discovery met first is known, so a device that is a part of two Objects
+  counts for the first only.
 * **Only devices found by a rule absorb plain parts.** A STRUCTURE device takes only variables
   with no device above them, so the result does not depend on the order of discovery.
 * **Methods** are listed only in standard mode, and a method alone never makes a device.

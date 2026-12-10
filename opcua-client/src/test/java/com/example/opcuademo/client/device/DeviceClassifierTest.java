@@ -303,6 +303,46 @@ class DeviceClassifierTest {
     }
   }
 
+  /**
+   * The OPC Foundation sample server's boilers: the boiler owns no variable itself, only parts of
+   * vendor types; some parts own variables (controllers, transmitters), others only parts (pipes).
+   */
+  @Test
+  void aVendorTypedAssemblyOfDevicesIsTheirParentDeviceAtEveryLevel() {
+    String boiler = "urn:boiler";
+    folder("Boilers", OBJECTS);
+    typed("Boiler1", "BoilerType", "nsu=" + boiler + ";i=1132", "Boilers");
+    typed("FC1001", "FlowControllerType", "nsu=" + boiler + ";i=1001", "Boiler1");
+    property("SetPoint", "FC1001");
+    typed("Pipe1001", "BoilerInputPipeType", "nsu=" + boiler + ";i=1002", "Boiler1");
+    typed("FT1001", "FlowTransmitterType", "nsu=" + boiler + ";i=1003", "Pipe1001");
+    variable("Output", "FT1001");
+    typed("Shelf", "ShelfType", "nsu=" + boiler + ";i=1004", OBJECTS); // only organizes a device
+    add("Shelf/FC9", "Object", "FlowControllerType", "nsu=" + boiler + ";i=1001", "Organizes", List.of(), "Shelf");
+    property("SetPoint9", "Shelf/FC9");
+    object("Plain", OBJECTS); // not a vendor type
+    typed("Plain/FC8", "FlowControllerType", "nsu=" + boiler + ";i=1001", "Plain");
+    property("SetPoint8", "Plain/FC8");
+
+    DeviceIndex index = build();
+
+    assertThat(rules(index)).containsOnlyKeys("Boiler1", "FC1001", "Pipe1001", "FT1001", "Shelf/FC9", "Plain/FC8")
+        .containsEntry("Boiler1", "VENDOR_TYPE").containsEntry("Pipe1001", "VENDOR_TYPE");
+    assertThat(index.get("Boiler1").orElseThrow().detection().reason())
+        .isEqualTo("type BoilerType from namespace urn:boiler, with the devices FC1001, Pipe1001 as its parts");
+    assertThat(index.get("Boiler1").orElseThrow().parentDeviceId()).isNull();
+    assertThat(index.get("Boiler1").orElseThrow().members()).isEmpty();
+    assertThat(index.get("FC1001").orElseThrow().parentDeviceId()).isEqualTo("Boiler1");
+    assertThat(index.get("Pipe1001").orElseThrow().parentDeviceId()).isEqualTo("Boiler1");
+    assertThat(index.get("FT1001").orElseThrow().parentDeviceId()).isEqualTo("Pipe1001");
+    assertThat(index.get("Shelf/FC9").orElseThrow().parentDeviceId()).isNull();
+
+    // Part of rule VENDOR_TYPE: off with it.
+    DeviceIndex without = build(EnumSet.complementOf(EnumSet.of(DeviceRule.VENDOR_TYPE)), List.of());
+    assertThat(without.get("Boiler1")).isEmpty();
+    assertThat(without.get("Pipe1001")).isEmpty();
+  }
+
   @Test
   void namespaceUrisAreReadFromExpandedNodeIds() {
     assertThat(DeviceClassifier.namespaceUri("nsu=urn:a;b;s=x;y")).isEqualTo("urn:a;b");

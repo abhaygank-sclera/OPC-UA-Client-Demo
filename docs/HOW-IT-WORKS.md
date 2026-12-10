@@ -561,7 +561,7 @@ as the device's `detectedBy`, with what it found as `detectedReason`:
 | 3 | `NAMEPLATE_INTERFACE` | Its `interfaces` (own, type, supertypes) include DI IVendorNameplateType or ITagNameplateType, a subtype, or a Machinery nameplate interface. | `implements IVendorNameplateType (HasInterface)` |
 | 4 | `IDENTIFICATION` | A child Object named `Identification` holds at least one Property. | `Identification group with 14 properties` |
 | 5 | `NAMEPLATE_PROPERTIES` | It has Properties with nameplate names (Manufacturer, Model, SerialNumber, AssetId, …). | `nameplate properties AssetId` |
-| 6 | `VENDOR_TYPE` | Its type is outside namespace 0, DI and Machinery, and it owns at least one variable itself. | `type MyDeviceType from namespace http://…` |
+| 6 | `VENDOR_TYPE` | Its type is outside namespace 0, DI and Machinery, and it owns at least one variable itself, or devices are among its parts (HasComponent): an assembly such as a boiler, whose parts then show it as their parent. | `type MyDeviceType from namespace http://…`; `type BoilerType from namespace …, with the devices CC1001, DrumX001, FCX001 and 3 more as its parts` |
 | 7 | `STRUCTURE` | Not a test on Objects: given to the fallback owner of variables no device claims (6.4). | `the nearest Object above its variables that is not a folder` |
 
 Each rule can be switched off by leaving it out of `devices.rules`; the order is fixed.

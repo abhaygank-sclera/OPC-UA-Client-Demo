@@ -5,8 +5,10 @@ import com.example.opcuademo.client.device.DeviceIndex.Detection;
 import com.example.opcuademo.client.device.DeviceIndex.ObjectKinds;
 import com.example.opcuademo.client.discovery.BrowsePathPattern;
 import com.example.opcuademo.client.model.NodeSummary;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,15 +97,81 @@ public final class DeviceClassifier {
   Map<String, Detection> classify(
       Map<String, NodeSummary> byId, Map<String, List<NodeSummary>> children, ObjectKinds kinds) {
     Map<String, Detection> devices = new LinkedHashMap<>();
+    List<NodeSummary> assemblies = new ArrayList<>(); // vendor-typed Objects that are no device on their own
     for (NodeSummary o : byId.values()) {
       if (!"Object".equals(o.nodeClass()) || isEntryPoint(o, byId) || DeviceIndex.insideVariable(o, byId)
           || DeviceIndex.excludedOrInsideExcluded(o, byId, kinds)) {
         continue;
       }
-      detect(o, byId, children, kinds)
-          .ifPresent(d -> devices.put(o.nodeId(), d));
+      Optional<Detection> detection = detect(o, byId, children, kinds);
+      if (detection.isPresent()) {
+        devices.put(o.nodeId(), detection.get());
+      } else if (isVendorType(o.typeDefinitionId()) && !kinds.isFolder(o) && !isContainer(o)) {
+        assemblies.add(o);
+      }
+    }
+    if (isEnabled(DeviceRule.VENDOR_TYPE)) {
+      addAssemblies(assemblies, children, devices);
     }
     return devices;
+  }
+
+  /**
+   * Rule 6, second part: an Object of a vendor type with devices among its parts (HasComponent) is
+   * the device they belong to, even if it owns no variable itself; a boiler whose controllers and
+   * transmitters are devices, for example. The parts stay devices and get it as their parent.
+   * Repeated until nothing changes, so an assembly of assemblies is found too.
+   */
+  private static void addAssemblies(
+      List<NodeSummary> candidates, Map<String, List<NodeSummary>> childrenById, Map<String, Detection> devices) {
+    List<NodeSummary> assemblies = new ArrayList<>();
+    boolean found = true;
+    while (found) {
+      found = false;
+      for (Iterator<NodeSummary> it = candidates.iterator(); it.hasNext(); ) {
+        NodeSummary o = it.next();
+        if (!deviceParts(o, childrenById, devices).isEmpty()) {
+          devices.put(o.nodeId(), null); // the reason follows once every assembly is known
+          assemblies.add(o);
+          it.remove();
+          found = true;
+        }
+      }
+    }
+    for (NodeSummary o : assemblies) {
+      devices.put(o.nodeId(), new Detection(DeviceRule.VENDOR_TYPE, "type " + o.typeDefinition()
+          + " from namespace " + namespaceUri(o.typeDefinitionId()) + ", with the devices "
+          + list(deviceParts(o, childrenById, devices)) + " as its parts"));
+    }
+  }
+
+  private static Set<String> deviceParts(
+      NodeSummary o, Map<String, List<NodeSummary>> childrenById, Map<String, Detection> devices) {
+    Set<String> parts = new TreeSet<>();
+    for (NodeSummary child : childrenById.getOrDefault(o.nodeId(), List.of())) {
+      if (devices.containsKey(child.nodeId()) && isPartOf(child, o)) {
+        parts.add(DeviceIndex.name(child));
+      }
+    }
+    return parts;
+  }
+
+  /** HasComponent and its subtypes: the child is a part of the parent, not only grouped by it. */
+  static final Set<String> PART_REFERENCES = Set.of("HasComponent", "HasOrderedComponent", "HasAddIn");
+
+  /**
+   * Whether the child is a part of this parent. The reference type is known for the reference
+   * discovery reached the child by first; a child reached from this parent only by another path
+   * does not count.
+   */
+  private static boolean isPartOf(NodeSummary child, NodeSummary parent) {
+    return parent.nodeId().equals(child.parentNodeId()) && PART_REFERENCES.contains(child.referenceType());
+  }
+
+  private static String list(Set<String> names) {
+    List<String> shown = names.stream().limit(3).toList();
+    int more = names.size() - shown.size();
+    return String.join(", ", shown) + (more > 0 ? " and " + more + " more" : "");
   }
 
   /** Rules 0 to 6, strongest first; empty when none matches. */

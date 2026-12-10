@@ -17,7 +17,10 @@ public enum DeviceRule {
   IDENTIFICATION,
   /** It has Properties with nameplate names (Manufacturer, SerialNumber, AssetId, ...). */
   NAMEPLATE_PROPERTIES,
-  /** Its type comes from a vendor namespace and it owns variables itself. */
+  /**
+   * Its type comes from a vendor namespace and it owns variables itself, or devices are among
+   * its parts (HasComponent): an assembly, the parent of those devices.
+   */
   VENDOR_TYPE,
   /** Fallback for variables no device claims: the nearest Object above them that is not a folder. */
   STRUCTURE
