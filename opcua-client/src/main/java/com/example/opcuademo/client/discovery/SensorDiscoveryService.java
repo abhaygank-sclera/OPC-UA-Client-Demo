@@ -1,5 +1,7 @@
 package com.example.opcuademo.client.discovery;
 
+import com.example.opcuademo.client.config.DeviceDetection;
+import com.example.opcuademo.client.config.DeviceRule;
 import com.example.opcuademo.client.config.OpcUaClientProperties;
 import com.example.opcuademo.client.connection.ConnectionTargetChangedEvent;
 import com.example.opcuademo.client.connection.NodeIdMapper;
@@ -25,6 +27,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.eclipse.milo.opcua.sdk.client.OpcUaClient;
+import org.eclipse.milo.opcua.sdk.core.typetree.ObjectTypeTree;
 import org.eclipse.milo.opcua.stack.core.AttributeId;
 import org.eclipse.milo.opcua.stack.core.UaException;
 import org.eclipse.milo.opcua.stack.core.types.builtin.DataValue;
@@ -76,6 +79,9 @@ public class SensorDiscoveryService {
   /** How long an API-triggered run waits for a background rescan to finish. */
   private static final Duration API_LOCK_WAIT = Duration.ofSeconds(60);
 
+  /** How long a crawl waits for the server's ObjectTypeTree (read in the background by {@link TypeTrees}). */
+  private static final Duration TYPE_TREE_WAIT = Duration.ofSeconds(15);
+
   /** How the sensor set is kept up to date, for the API and the web page. */
   public record ChangeDetection(
       long rescanIntervalSeconds,
@@ -95,6 +101,8 @@ public class SensorDiscoveryService {
   private final DiscoveryCacheStore cache;
   private final SensorDetector detector;
   private final LiveValueFilter liveFilter;
+  private final TypeTrees typeTrees;
+  private final boolean collectInterfaces;
   private final ReentrantLock runLock = new ReentrantLock();
   /** Guards replacing the results against a concurrent switch to another server. */
   private final Object resultLock = new Object();
@@ -126,7 +134,8 @@ public class SensorDiscoveryService {
       OpcUaClientProperties props,
       SensorRegistry registry,
       NodeRegistry nodes,
-      DiscoveryCacheStore cache) {
+      DiscoveryCacheStore cache,
+      TypeTrees typeTrees) {
     this.connection = connection;
     this.config = props.discovery();
     this.registry = registry;
@@ -135,6 +144,10 @@ public class SensorDiscoveryService {
     this.detector = new SensorDetector(
         config.fallback().enabled(), config.fallback().namePattern(), config.includeAllVariables());
     this.liveFilter = new LiveValueFilter(config.liveValueWindow());
+    this.typeTrees = typeTrees;
+    // Interfaces are only needed by the device rule NAMEPLATE_INTERFACE.
+    this.collectInterfaces = props.devices().detection() == DeviceDetection.STANDARD
+        && props.devices().rules().contains(DeviceRule.NAMEPLATE_INTERFACE);
     executor.setRemoveOnCancelPolicy(true);
     loadCache(connection.getTarget().endpointUrl());
     schedulePeriodicRescan();
@@ -356,9 +369,9 @@ public class SensorDiscoveryService {
       if (quiet) {
         log.debug("Discovery ({}) started at {}", trigger, config.browseRoots());
       } else {
-        log.info("Discovery ({}) started at {} (max depth {}, skip namespace 0: {}, excluded paths: {}, "
+        log.info("Discovery ({}) started at {} (max depth {}, skip namespace 0: {}, excluded paths: {}, excluded types: {}, "
                 + "fallback heuristic: {}, include all variables: {}, live values only: {})",
-            trigger, config.browseRoots(), config.maxDepth(), config.skipNamespaceZero(), config.excludePaths(),
+            trigger, config.browseRoots(), config.maxDepth(), config.skipNamespaceZero(), config.excludePaths(), config.excludeTypes(),
             config.fallback().enabled(), config.includeAllVariables(),
             config.liveValuesOnly() ? "yes, watched for up to " + config.liveValueWindow().toMillis() + " ms" : "no");
       }
@@ -366,7 +379,14 @@ public class SensorDiscoveryService {
       List<SensorDefinition> sensors;
       int notLive = 0;
       try {
-        result = new AddressSpaceCrawler(client, config, detector).run();
+        // Subtypes of exclude-types and the supertypes of device types need the ObjectTypeTree; a
+        // crawl may wait for it longer than a web request, and runs without it if it cannot be read.
+        ObjectTypeTree objectTypes = typeTrees.objectTypes(client, TYPE_TREE_WAIT).orElse(null);
+        if (objectTypes == null && !config.excludeTypes().isEmpty()) {
+          log.info("Discovery ({}) runs without the server's type hierarchy: exclude-types matches the listed types "
+              + "only, not their subtypes", trigger);
+        }
+        result = new AddressSpaceCrawler(client, config, detector, objectTypes, collectInterfaces).run();
         sensors = result.sensors();
         if (config.liveValuesOnly()) {
           LiveValueFilter.Result live = liveFilter.apply(sensors, selected -> readValues(client, selected));

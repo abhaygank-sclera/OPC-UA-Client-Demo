@@ -1,5 +1,6 @@
 package com.example.opcuademo.client.device;
 
+import com.example.opcuademo.client.config.DeviceRule;
 import com.example.opcuademo.client.model.NodeSummary;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -15,8 +16,10 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Groups the discovered variables under the device that owns them. OPC UA has no general "device"
- * flag (only the DI companion specification has a DeviceType), so the rule is structural:
+ * Groups the discovered variables (and, with the standard rules, methods) under the device that
+ * owns them. Two ways, chosen by {@code opcua.devices.detection}:
+ *
+ * <p><b>Structure</b> ({@link #build(Collection, ObjectKinds)}), the rule the client used first:
  *
  * <ol>
  *   <li>Anything below a Variable is metadata of that variable (EngineeringUnits, EURange,
@@ -30,7 +33,14 @@ import java.util.Set;
  *       inside them, belong to no device.</li>
  * </ol>
  *
- * Variables below folders only (no Object above them) belong to no device either.
+ * <p><b>Standard</b> ({@link #build(Collection, ObjectKinds, DeviceClassifier)}): the Objects that
+ * the rules of {@link DeviceClassifier} recognise are devices (DI types, entry points, nameplate
+ * data, vendor types, configured paths and types). A variable belongs to the nearest such device
+ * above it; folders, sub-groups and plain Objects on the way are parts of that device. A variable
+ * with no device above it falls back to the structure rule (rule STRUCTURE). A device inside
+ * another one is listed as a device of its own, with the other as its parent.
+ *
+ * <p>Variables below folders only (no Object above them) belong to no device either way.
  */
 public final class DeviceIndex {
 
@@ -41,27 +51,56 @@ public final class DeviceIndex {
 
     /** Never a device, and nothing below it belongs to one (events, conditions, state machines, excluded paths). */
     boolean isExcluded(NodeSummary object);
+
+    /**
+     * The type (an expanded NodeId) is {@code superType} or a subtype of it. Without the server's
+     * type tree only equality is known.
+     */
+    default boolean isSubtypeOf(String type, String superType) {
+      return type != null && type.equals(superType);
+    }
+
+    /** The Object's type is listed in {@code opcua.devices.types} (rule CONFIGURED). */
+    default boolean isConfiguredType(NodeSummary object) {
+      return false;
+    }
   }
 
-  /** PROPERTY: describes the device (nameplate, configuration); VALUE: a data variable. */
-  public enum Kind { PROPERTY, VALUE }
+  /** PROPERTY: describes the device (nameplate, configuration); VALUE: a data variable; METHOD: a method. */
+  public enum Kind { PROPERTY, VALUE, METHOD }
 
   /**
-   * A variable of a device.
+   * A variable or method of a device.
    *
    * @param name its browse path below the device, e.g. {@code ParameterSet/CHWFlowRate}
+   * @param identification a nameplate property (Manufacturer, SerialNumber, AssetId, ...) or one in
+   *     the device's Identification group
    */
-  public record Member(NodeSummary node, String name, Kind kind) {}
+  public record Member(NodeSummary node, String name, Kind kind, boolean identification) {}
 
-  /** A device and its variables, in discovery order. */
-  public record Device(NodeSummary node, List<Member> members) {
+  /**
+   * Why an Object is a device.
+   *
+   * @param reason the rule's finding in words, e.g. {@code child of DI DeviceSet}
+   */
+  public record Detection(DeviceRule rule, String reason) {}
+
+  /**
+   * A device and its members, in discovery order.
+   *
+   * @param parentDeviceId the nearest device above this one (a modular device's root), or null
+   */
+  public record Device(NodeSummary node, Detection detection, String parentDeviceId, List<Member> members) {
     public long count(Kind kind) {
       return members.stream().filter(m -> m.kind() == kind).count();
     }
   }
 
-  /** DI names of standard sub-groups of a device: their variables belong to the device. */
+  /** DI names of standard sub-groups of a device, as the structure rule knows them. */
   private static final Set<String> SUB_GROUPS = Set.of("ParameterSet", "MethodSet");
+
+  private static final Detection STRUCTURE = new Detection(DeviceRule.STRUCTURE,
+      "the nearest Object above its variables that is not a folder");
 
   private final List<Device> devices;
   private final Map<String, Device> byId;
@@ -74,29 +113,162 @@ public final class DeviceIndex {
     this.variablesOutsideDevices = variablesOutsideDevices;
   }
 
+  // region structure rule
+
+  /** The structure rule only ({@code opcua.devices.detection: structure}). */
   public static DeviceIndex build(Collection<NodeSummary> nodes, ObjectKinds kinds) {
-    Map<String, NodeSummary> byId = new LinkedHashMap<>();
-    nodes.forEach(n -> byId.putIfAbsent(n.nodeId(), n));
+    Map<String, NodeSummary> byId = byId(nodes);
     Map<String, List<Member>> members = new LinkedHashMap<>();
     int outside = 0;
     for (NodeSummary v : byId.values()) {
       if (!"Variable".equals(v.nodeClass()) || insideVariable(v, byId)) {
         continue;
       }
-      Optional<Owner> owner = owner(v, byId, kinds);
+      Optional<Owner> owner = structureOwner(v, byId, kinds);
       if (owner.isEmpty()) {
         outside++;
         continue;
       }
       members.computeIfAbsent(owner.get().node().nodeId(), k -> new ArrayList<>())
-          .add(new Member(v, owner.get().relativeName(), kind(v)));
+          .add(member(v, owner.get().relativeName(), byId));
     }
     List<Device> devices = new ArrayList<>();
-    members.forEach((id, list) -> devices.add(new Device(byId.get(id), List.copyOf(list))));
-    devices.sort(Comparator.comparing((Device d) -> d.node().path(), Comparator.nullsLast(Comparator.naturalOrder()))
-        .thenComparing(d -> d.node().nodeId()));
-    return new DeviceIndex(devices, outside);
+    members.forEach((id, list) -> devices.add(new Device(byId.get(id), STRUCTURE, null, List.copyOf(list))));
+    return new DeviceIndex(sorted(devices), outside);
   }
+
+  /** The nearest device Object above the variable, over all its parents. */
+  private static Optional<Owner> structureOwner(NodeSummary variable, Map<String, NodeSummary> byId, ObjectKinds kinds) {
+    Walk walk = new Walk(variable);
+    while (walk.hasNext()) {
+      NodeSummary p = byId.get(walk.next());
+      if (p == null || !"Object".equals(p.nodeClass())) {
+        continue; // a browse root, or something that cannot own variables
+      }
+      if (!kinds.isFolder(p) && !SUB_GROUPS.contains(name(p))) {
+        return excludedOrInsideExcluded(p, byId, kinds)
+            ? Optional.empty()
+            : Optional.of(new Owner(p, walk.relativeName(p.nodeId(), byId), false));
+      }
+      walk.enqueueParents(p);
+    }
+    return Optional.empty();
+  }
+
+  // endregion
+
+  // region standard rules
+
+  /** The rules of the classifier, then the structure rule for what is left ({@code opcua.devices.detection: standard}). */
+  public static DeviceIndex build(Collection<NodeSummary> nodes, ObjectKinds kinds, DeviceClassifier classifier) {
+    Map<String, NodeSummary> byId = byId(nodes);
+    Map<String, List<NodeSummary>> children = new HashMap<>();
+    for (NodeSummary n : byId.values()) {
+      for (String parent : n.parentNodeIds()) {
+        children.computeIfAbsent(parent, k -> new ArrayList<>()).add(n);
+      }
+    }
+    // Only devices found by a rule claim variables of the parts below them. Structure devices are
+    // kept apart, so the result does not depend on the order in which variables are visited.
+    Map<String, Detection> detected = classifier.classify(byId, children, kinds);
+    Map<String, Detection> fallbacks = new HashMap<>();
+
+    Map<String, List<Member>> members = new LinkedHashMap<>();
+    int outside = 0;
+    for (NodeSummary n : byId.values()) {
+      boolean variable = "Variable".equals(n.nodeClass());
+      if (!(variable || "Method".equals(n.nodeClass())) || insideVariable(n, byId)) {
+        continue;
+      }
+      Optional<Owner> owner = standardOwner(n, byId, kinds, classifier, detected);
+      if (owner.isEmpty()) {
+        if (variable) {
+          outside++;
+        }
+        continue;
+      }
+      if (owner.get().fallback()) {
+        if (!variable) {
+          continue; // a method alone does not make a device
+        }
+        fallbacks.putIfAbsent(owner.get().node().nodeId(), STRUCTURE);
+      }
+      members.computeIfAbsent(owner.get().node().nodeId(), k -> new ArrayList<>())
+          .add(member(n, owner.get().relativeName(), byId));
+    }
+
+    // Listed: devices with members, and the rule-found devices above them (a modular device's root).
+    Map<String, String> parents = new HashMap<>();
+    Deque<String> work = new ArrayDeque<>(members.keySet());
+    Set<String> listed = new HashSet<>(members.keySet());
+    while (!work.isEmpty()) {
+      String id = work.poll();
+      String parent = deviceAbove(byId.get(id), byId, detected);
+      if (parent != null) {
+        parents.put(id, parent);
+        if (listed.add(parent)) {
+          work.add(parent);
+        }
+      }
+    }
+    List<Device> devices = new ArrayList<>();
+    for (String id : listed) {
+      devices.add(new Device(byId.get(id), detected.getOrDefault(id, fallbacks.get(id)), parents.get(id),
+          List.copyOf(members.getOrDefault(id, List.of()))));
+    }
+    return new DeviceIndex(sorted(devices), outside);
+  }
+
+  /**
+   * The nearest device above the variable or method, over all its parents. Folders, sub-groups,
+   * entry points and plain Objects are passed on the way; with no device above, the nearest plain
+   * Object (the structure rule), when that rule is on.
+   */
+  private static Optional<Owner> standardOwner(NodeSummary node, Map<String, NodeSummary> byId, ObjectKinds kinds,
+      DeviceClassifier classifier, Map<String, Detection> detected) {
+    Walk walk = new Walk(node);
+    NodeSummary nearestPlain = null;
+    while (walk.hasNext()) {
+      NodeSummary p = byId.get(walk.next());
+      if (p == null || !"Object".equals(p.nodeClass())) {
+        continue;
+      }
+      if (detected.containsKey(p.nodeId())) {
+        return Optional.of(new Owner(p, walk.relativeName(p.nodeId(), byId), false));
+      }
+      if (!kinds.isFolder(p) && !classifier.isContainer(p) && !classifier.isEntryPoint(p, byId)) {
+        if (excludedOrInsideExcluded(p, byId, kinds)) {
+          return Optional.empty();
+        }
+        if (nearestPlain == null) {
+          nearestPlain = p; // a part of a device above, or the device itself if there is none
+        }
+      }
+      walk.enqueueParents(p);
+    }
+    if (nearestPlain == null || !classifier.isEnabled(DeviceRule.STRUCTURE)) {
+      return Optional.empty();
+    }
+    return Optional.of(new Owner(nearestPlain, walk.relativeName(nearestPlain.nodeId(), byId), true));
+  }
+
+  /** The nearest device above a device, over all its parents; null when there is none. */
+  private static String deviceAbove(NodeSummary device, Map<String, NodeSummary> byId, Map<String, Detection> detected) {
+    Walk walk = new Walk(device);
+    while (walk.hasNext()) {
+      String id = walk.next();
+      if (detected.containsKey(id)) {
+        return id;
+      }
+      NodeSummary p = byId.get(id);
+      if (p != null) {
+        walk.enqueueParents(p);
+      }
+    }
+    return null;
+  }
+
+  // endregion
 
   public List<Device> devices() {
     return devices;
@@ -111,8 +283,11 @@ public final class DeviceIndex {
     return variablesOutsideDevices;
   }
 
-  public static Kind kind(NodeSummary variable) {
-    return "PropertyType".equals(variable.typeDefinition()) || "HasProperty".equals(variable.referenceType())
+  public static Kind kind(NodeSummary node) {
+    if ("Method".equals(node.nodeClass())) {
+      return Kind.METHOD;
+    }
+    return "PropertyType".equals(node.typeDefinition()) || "HasProperty".equals(node.referenceType())
         ? Kind.PROPERTY
         : Kind.VALUE;
   }
@@ -130,42 +305,8 @@ public final class DeviceIndex {
     return false;
   }
 
-  private record Owner(NodeSummary node, String relativeName) {}
-
-  /** The nearest device Object above the variable, over all its parents. */
-  private static Optional<Owner> owner(NodeSummary variable, Map<String, NodeSummary> byId, ObjectKinds kinds) {
-    Map<String, String> reachedFrom = new HashMap<>(); // node -> the child it was reached from
-    Deque<String> queue = new ArrayDeque<>();
-    Set<String> seen = new HashSet<>();
-    seen.add(variable.nodeId());
-    for (String parent : variable.parentNodeIds()) {
-      if (seen.add(parent)) {
-        reachedFrom.put(parent, variable.nodeId());
-        queue.add(parent);
-      }
-    }
-    while (!queue.isEmpty()) {
-      NodeSummary p = byId.get(queue.poll());
-      if (p == null || !"Object".equals(p.nodeClass())) {
-        continue; // a browse root, or something that cannot own variables
-      }
-      if (!kinds.isFolder(p) && !SUB_GROUPS.contains(name(p))) {
-        return excludedOrInsideExcluded(p, byId, kinds)
-            ? Optional.empty()
-            : Optional.of(new Owner(p, relativeName(p.nodeId(), variable.nodeId(), reachedFrom, byId)));
-      }
-      for (String parent : p.parentNodeIds()) {
-        if (seen.add(parent)) {
-          reachedFrom.put(parent, p.nodeId());
-          queue.add(parent);
-        }
-      }
-    }
-    return Optional.empty();
-  }
-
   /** The object, or an Object above it on its first path, is excluded: e.g. a sub-object of an alarm. */
-  private static boolean excludedOrInsideExcluded(NodeSummary object, Map<String, NodeSummary> byId, ObjectKinds kinds) {
+  static boolean excludedOrInsideExcluded(NodeSummary object, Map<String, NodeSummary> byId, ObjectKinds kinds) {
     Set<String> seen = new HashSet<>();
     NodeSummary p = object;
     while (p != null && seen.add(p.nodeId())) {
@@ -175,21 +316,6 @@ public final class DeviceIndex {
       p = byId.get(p.parentNodeId());
     }
     return false;
-  }
-
-  /** The browse names from just below the owner down to the variable, e.g. {@code ParameterSet/CHWFlowRate}. */
-  private static String relativeName(String ownerId, String variableId, Map<String, String> reachedFrom,
-      Map<String, NodeSummary> byId) {
-    List<String> names = new ArrayList<>();
-    String current = reachedFrom.get(ownerId);
-    while (current != null) {
-      names.add(name(byId.get(current)));
-      if (current.equals(variableId)) {
-        break;
-      }
-      current = reachedFrom.get(current);
-    }
-    return String.join("/", names);
   }
 
   /** The BrowseName without its namespace index ({@code 1:Pressure} gives {@code Pressure}). */
@@ -205,5 +331,76 @@ public final class DeviceIndex {
     return colon >= 0 && browseName.substring(0, colon).chars().allMatch(Character::isDigit)
         ? browseName.substring(colon + 1)
         : browseName;
+  }
+
+  private static Member member(NodeSummary node, String relativeName, Map<String, NodeSummary> byId) {
+    Kind kind = kind(node);
+    boolean identification = kind == Kind.PROPERTY
+        && (DeviceClassifier.NAMEPLATE_NAMES.contains(name(node))
+            || node.parentNodeIds().stream().map(byId::get)
+                .anyMatch(p -> p != null && "Object".equals(p.nodeClass()) && "Identification".equals(name(p))));
+    return new Member(node, relativeName, kind, identification);
+  }
+
+  private static Map<String, NodeSummary> byId(Collection<NodeSummary> nodes) {
+    Map<String, NodeSummary> byId = new LinkedHashMap<>();
+    nodes.forEach(n -> byId.putIfAbsent(n.nodeId(), n));
+    return byId;
+  }
+
+  private static List<Device> sorted(List<Device> devices) {
+    devices.sort(Comparator.comparing((Device d) -> d.node().path(), Comparator.nullsLast(Comparator.naturalOrder()))
+        .thenComparing(d -> d.node().nodeId()));
+    return devices;
+  }
+
+  /**
+   * @param fallback found by the structure rule because no device lies above it (standard rules only)
+   */
+  private record Owner(NodeSummary node, String relativeName, boolean fallback) {}
+
+  /** Breadth-first walk upwards over all parents, remembering how each node was reached. */
+  private static final class Walk {
+    private final String start;
+    private final Map<String, String> reachedFrom = new HashMap<>(); // node -> the child it was reached from
+    private final Deque<String> queue = new ArrayDeque<>();
+    private final Set<String> seen = new HashSet<>();
+
+    Walk(NodeSummary start) {
+      this.start = start.nodeId();
+      seen.add(start.nodeId());
+      enqueueParents(start);
+    }
+
+    boolean hasNext() {
+      return !queue.isEmpty();
+    }
+
+    String next() {
+      return queue.poll();
+    }
+
+    void enqueueParents(NodeSummary node) {
+      for (String parent : node.parentNodeIds()) {
+        if (seen.add(parent)) {
+          reachedFrom.put(parent, node.nodeId());
+          queue.add(parent);
+        }
+      }
+    }
+
+    /** The browse names from just below {@code ownerId} down to the start, e.g. {@code ParameterSet/CHWFlowRate}. */
+    String relativeName(String ownerId, Map<String, NodeSummary> byId) {
+      List<String> names = new ArrayList<>();
+      String current = reachedFrom.get(ownerId);
+      while (current != null) {
+        names.add(name(byId.get(current)));
+        if (current.equals(start)) {
+          break;
+        }
+        current = reachedFrom.get(current);
+      }
+      return String.join("/", names);
+    }
   }
 }

@@ -1,5 +1,6 @@
 package com.example.opcuademo.client.device;
 
+import com.example.opcuademo.client.config.DeviceDetection;
 import com.example.opcuademo.client.config.OpcUaClientProperties;
 import com.example.opcuademo.client.connection.NodeIdMapper;
 import com.example.opcuademo.client.connection.NotConnectedException;
@@ -13,6 +14,7 @@ import com.example.opcuademo.client.discovery.NodeAttributeReader;
 import com.example.opcuademo.client.discovery.NodeNotFoundException;
 import com.example.opcuademo.client.discovery.NodeRegistry;
 import com.example.opcuademo.client.discovery.SensorRegistry;
+import com.example.opcuademo.client.discovery.TypeRefs;
 import com.example.opcuademo.client.discovery.TypeTrees;
 import com.example.opcuademo.client.model.AttributeInfo;
 import com.example.opcuademo.client.model.DataValueDto;
@@ -25,6 +27,7 @@ import com.example.opcuademo.client.subscription.SensorSubscriptionService;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -38,8 +41,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Devices of the discovered address space (see {@link DeviceIndex} for the rule), with their
- * properties and variables, and fresh values of them for the Devices page.
+ * Devices of the discovered address space (see {@link DeviceIndex} for the rules), with their
+ * properties, variables and methods, and fresh values of them for the Devices page.
  */
 @Service
 public class DeviceService {
@@ -50,47 +53,58 @@ public class DeviceService {
    * A device in the list.
    *
    * @param name the BrowseName without namespace index
+   * @param detectedBy the rule that found the device (CONFIGURED, DI_TYPE, ENTRY_POINT,
+   *     NAMEPLATE_INTERFACE, IDENTIFICATION, NAMEPLATE_PROPERTIES, VENDOR_TYPE or STRUCTURE)
+   * @param detectedReason what the rule found, e.g. {@code child of DI DeviceSet}
+   * @param parentDevice the NodeId of the device this one is part of (a modular device), or null
    * @param properties variables that describe the device (PropertyType or HasProperty), e.g. nameplate
    * @param values data variables of the device
    * @param monitored data variables the subscription monitors: their values stream live
+   * @param methods methods of the device (standard rules only)
    */
   public record DeviceSummary(
       String nodeId, String name, String displayName, String path, String typeDefinition,
-      int properties, int values, int monitored) {}
+      String detectedBy, String detectedReason, String parentDevice,
+      int properties, int values, int monitored, int methods) {}
 
   /**
+   * @param detection how devices are found: {@code standard} or {@code structure} (opcua.devices.detection)
    * @param variablesOutsideDevices variables found by discovery that belong to no device (below
    *     folders only, or below alarms, state machines and excluded paths); not listed here
    * @param typeTreeLoaded false while the server's ObjectTypeTree is still being read (or could not
-   *     be): folders, events and state machines are then told apart by type name only, so subtypes
-   *     with other names are not recognised yet
+   *     be): folders, events and state machines are then told apart by type name only, and subtypes
+   *     of DI's device types are not recognised yet
    */
   public record DeviceList(
-      int total, int variablesOutsideDevices, Instant discoveredAt, boolean typeTreeLoaded,
+      int total, String detection, int variablesOutsideDevices, Instant discoveredAt, boolean typeTreeLoaded,
       List<DeviceSummary> devices) {}
 
   /**
    * A property or data variable of a device.
    *
    * @param name the browse path below the device, e.g. {@code ParameterSet/CHWFlowRate}
+   * @param identification a nameplate property, or one in the device's Identification group
    * @param monitoring MONITORED, FAILED, LIMIT_REACHED or NOT_MONITORED
    * @param value the latest value: read fresh from the server, or the last monitored value when the
    *     read failed (null when there is none)
    */
   public record DeviceVariable(
       String nodeId, String name, String displayName, String path, String typeDefinition, String referenceType,
-      String dataType, String unit, EuRange euRange, List<String> accessLevel, String description,
-      boolean monitored, String monitoring, DataValueDto value) {}
+      boolean identification, String dataType, String unit, EuRange euRange, List<String> accessLevel,
+      String description, boolean monitored, String monitoring, DataValueDto value) {}
+
+  /** A method of a device; listed, not called. */
+  public record DeviceMethod(String nodeId, String name, String displayName, String path) {}
 
   /**
-   * One device: its attributes, read from the server, its properties and its data variables.
+   * One device: its attributes, read from the server, its properties, data variables and methods.
    *
    * @param attributes the device Object's attributes (empty when they could not be read)
    * @param readError why attributes or values could not be read fresh, e.g. not connected (else null)
    */
   public record DeviceDetails(
       DeviceSummary device, List<AttributeInfo> attributes, List<DeviceVariable> properties,
-      List<DeviceVariable> values, Instant readAt, String readError) {}
+      List<DeviceVariable> values, List<DeviceMethod> methods, Instant readAt, String readError) {}
 
   /** Fresh values of a device's properties and data variables, by NodeId. */
   public record DeviceValues(String nodeId, Instant readAt, Map<String, DataValueDto> values) {}
@@ -104,7 +118,10 @@ public class DeviceService {
   private final OpcUaConnectionManager connection;
   private final NodeAttributeReader reader;
   private final TypeTrees typeTrees;
+  private final DeviceDetection detection;
   private final List<BrowsePathPattern> excludePaths;
+  private final List<String> deviceTypes;
+  private final DeviceClassifier classifier;
   private volatile Cached cached;
 
   public DeviceService(
@@ -123,15 +140,23 @@ public class DeviceService {
     this.connection = connection;
     this.reader = reader;
     this.typeTrees = typeTrees;
-    this.excludePaths = BrowsePathPattern.compileAll(props.devices().excludePaths());
+    OpcUaClientProperties.Devices config = props.devices();
+    this.detection = config.detection();
+    this.excludePaths = BrowsePathPattern.compileAll(config.excludePaths());
+    this.deviceTypes = config.types();
+    this.classifier = new DeviceClassifier(config.rules(), BrowsePathPattern.compileAll(config.paths()));
+    log.info("Devices: {} detection{}", detection.name().toLowerCase(Locale.ROOT),
+        detection == DeviceDetection.STANDARD
+            ? " (rules " + config.rules() + ", paths " + config.paths() + ", types " + config.types() + ")"
+            : " (the nearest Object above each variable that is not a folder)");
   }
 
   public DeviceList list() {
     Cached indexed = indexed();
     DeviceIndex index = indexed.index();
     List<DeviceSummary> devices = index.devices().stream().map(this::summary).toList();
-    return new DeviceList(devices.size(), index.variablesOutsideDevices(), nodes.updatedAt(),
-        indexed.tree() != null, devices);
+    return new DeviceList(devices.size(), detection.name().toLowerCase(Locale.ROOT), index.variablesOutsideDevices(),
+        nodes.updatedAt(), indexed.tree() != null, devices);
   }
 
   /** @throws DeviceNotFoundException if no device has this NodeId */
@@ -144,7 +169,7 @@ public class DeviceService {
       attributes = reader.read(device.node().nodeId()).attributes().stream()
           .filter(a -> !"Value".equals(a.name()))
           .toList();
-      values = reader.readValues(device.members().stream().map(m -> m.node().nodeId()).toList());
+      values = reader.readValues(variableIds(device));
     } catch (NotConnectedException | OpcUaServiceException | NodeNotFoundException e) {
       readError = e.getMessage();
     }
@@ -153,7 +178,11 @@ public class DeviceService {
         .filter(m -> m.kind() == Kind.PROPERTY).map(m -> variable(m, read)).toList();
     List<DeviceVariable> data = device.members().stream()
         .filter(m -> m.kind() == Kind.VALUE).map(m -> variable(m, read)).toList();
-    return new DeviceDetails(summary(device), attributes, properties, data, Instant.now(), readError);
+    List<DeviceMethod> methods = device.members().stream()
+        .filter(m -> m.kind() == Kind.METHOD)
+        .map(m -> new DeviceMethod(m.node().nodeId(), m.name(), m.node().displayName(), m.node().path()))
+        .toList();
+    return new DeviceDetails(summary(device), attributes, properties, data, methods, Instant.now(), readError);
   }
 
   /**
@@ -164,9 +193,11 @@ public class DeviceService {
    */
   public DeviceValues values(String nodeId) {
     Device device = find(nodeId);
-    Map<String, DataValueDto> values =
-        reader.readValues(device.members().stream().map(m -> m.node().nodeId()).toList());
-    return new DeviceValues(device.node().nodeId(), Instant.now(), values);
+    return new DeviceValues(device.node().nodeId(), Instant.now(), reader.readValues(variableIds(device)));
+  }
+
+  private static List<String> variableIds(Device device) {
+    return device.members().stream().filter(m -> m.kind() != Kind.METHOD).map(m -> m.node().nodeId()).toList();
   }
 
   // region index
@@ -183,7 +214,11 @@ public class DeviceService {
     if (current != null && Objects.equals(current.discoveredAt(), discoveredAt) && current.tree() == tree) {
       return current;
     }
-    current = new Cached(discoveredAt, tree, DeviceIndex.build(nodes.all(), kinds(tree)));
+    DeviceIndex.ObjectKinds kinds = kinds(tree);
+    DeviceIndex index = detection == DeviceDetection.STRUCTURE
+        ? DeviceIndex.build(nodes.all(), kinds)
+        : DeviceIndex.build(nodes.all(), kinds, classifier);
+    current = new Cached(discoveredAt, tree, index);
     cached = current;
     return current;
   }
@@ -206,12 +241,18 @@ public class DeviceService {
   }
 
   /**
-   * Folders and non-device Objects by their type: with the server's ObjectTypeTree subtypes count
-   * too (DI's FunctionalGroupType is a folder, every alarm a BaseEventType); without it, by name.
+   * Folders, non-device Objects and device types by their type: with the server's ObjectTypeTree
+   * subtypes count too (DI's FunctionalGroupType is a folder, every alarm a BaseEventType, a vendor
+   * pump type a DI ComponentType); without it, by name or by the exact NodeId.
    */
   private DeviceIndex.ObjectKinds kinds(ObjectTypeTree tree) {
-    Map<String, NodeId> typeIds = new HashMap<>();
+    Map<String, Optional<NodeId>> typeIds = new ConcurrentHashMap<>();
     Map<String, Boolean> answers = new ConcurrentHashMap<>();
+    TypeRefs configuredTypes = deviceTypes.isEmpty()
+        ? TypeRefs.none()
+        : connection.getClient()
+            .map(c -> TypeRefs.resolve(deviceTypes, c.getNamespaceTable(), tree))
+            .orElseGet(() -> TypeRefs.resolve(deviceTypes.stream().filter(t -> t.indexOf('=') < 0).toList(), null, null));
     return new DeviceIndex.ObjectKinds() {
       @Override
       public boolean isFolder(NodeSummary object) {
@@ -222,7 +263,7 @@ public class DeviceService {
         if (tree == null) {
           return isFolderTypeName(type);
         }
-        return isSubtype(object, NodeIds.FolderType);
+        return isSubtypeOf(object.typeDefinitionId(), NodeIds.FolderType);
       }
 
       @Override
@@ -233,18 +274,40 @@ public class DeviceService {
         if (tree == null) {
           return isExcludedTypeName(object.typeDefinition());
         }
-        return isSubtype(object, NodeIds.BaseEventType) || isSubtype(object, NodeIds.StateMachineType);
+        return isSubtypeOf(object.typeDefinitionId(), NodeIds.BaseEventType)
+            || isSubtypeOf(object.typeDefinitionId(), NodeIds.StateMachineType);
       }
 
-      private boolean isSubtype(NodeSummary object, NodeId superType) {
-        String typeId = object.typeDefinitionId();
+      @Override
+      public boolean isSubtypeOf(String type, String superType) {
+        if (type == null || superType == null) {
+          return false;
+        }
+        if (type.equals(superType)) {
+          return true;
+        }
+        Optional<NodeId> superId = nodeId(superType);
+        return superId.isPresent() && isSubtypeOf(type, superId.get());
+      }
+
+      @Override
+      public boolean isConfiguredType(NodeSummary object) {
+        return configuredTypes.matchesName(object.typeDefinition())
+            || nodeId(object.typeDefinitionId()).map(configuredTypes::matches).orElse(false);
+      }
+
+      private boolean isSubtypeOf(String typeId, NodeId superType) {
         if (tree == null || typeId == null) {
           return false;
         }
         return answers.computeIfAbsent(typeId + "|" + superType.toParseableString(), k -> {
-          NodeId type = typeIds.computeIfAbsent(typeId, DeviceService.this::toNodeId);
-          return type != null && (type.equals(superType) || tree.isSubtypeOf(type, superType));
+          Optional<NodeId> type = nodeId(typeId);
+          return type.isPresent() && (type.get().equals(superType) || tree.isSubtypeOf(type.get(), superType));
         });
+      }
+
+      private Optional<NodeId> nodeId(String expanded) {
+        return expanded == null ? Optional.empty() : typeIds.computeIfAbsent(expanded, DeviceService.this::toNodeId);
       }
     };
   }
@@ -260,14 +323,15 @@ public class DeviceService {
         || type.endsWith("AlarmType") || type.endsWith("StateMachineType"));
   }
 
-  private NodeId toNodeId(String expanded) {
-    return connection.getClient().map(client -> {
+  /** A NodeId of the current session; empty without a session or when its namespace is unknown. */
+  private Optional<NodeId> toNodeId(String expanded) {
+    return connection.getClient().flatMap(client -> {
       try {
-        return NodeIdMapper.toNodeId(expanded, client.getNamespaceTable());
+        return Optional.of(NodeIdMapper.toNodeId(expanded, client.getNamespaceTable()));
       } catch (IllegalArgumentException e) {
-        return null;
+        return Optional.empty();
       }
-    }).orElse(null);
+    });
   }
 
   // endregion
@@ -292,7 +356,11 @@ public class DeviceService {
         .filter(m -> m.kind() == Kind.VALUE && sensors.contains(m.node().nodeId()))
         .count();
     return new DeviceSummary(node.nodeId(), DeviceIndex.name(node), node.displayName(), node.path(),
-        node.typeDefinition(), (int) device.count(Kind.PROPERTY), (int) device.count(Kind.VALUE), monitored);
+        node.typeDefinition(),
+        device.detection() == null ? null : device.detection().rule().name(),
+        device.detection() == null ? null : device.detection().reason(),
+        device.parentDeviceId(),
+        (int) device.count(Kind.PROPERTY), (int) device.count(Kind.VALUE), monitored, (int) device.count(Kind.METHOD));
   }
 
   private DeviceVariable variable(Member member, Map<String, DataValueDto> read) {
@@ -312,6 +380,7 @@ public class DeviceService {
         node.path(),
         node.typeDefinition(),
         node.referenceType(),
+        member.identification(),
         dataType,
         sensor.map(SensorDefinition::unit).orElse(null),
         sensor.map(SensorDefinition::euRange).orElse(null),

@@ -288,6 +288,9 @@ class AnonymousConnectionIT {
     assertThat(list.get("devices").findValuesAsText("nodeId"))
         .containsExactlyInAnyOrder(ahu1, NS + "BACnet/Device_1002/Zone3", NS + "Plant/Line2/Boiler/Sensors/TT-101");
     assertThat(list.get("variablesOutsideDevices").asInt()).isGreaterThanOrEqualTo(2); // Config/PollRate, SiteName
+    // The demo server uses no device standard: every device is found by the structure rule, as before.
+    assertThat(list.get("detection").asText()).isEqualTo("standard");
+    assertThat(list.get("devices").findValuesAsText("detectedBy")).containsOnly("STRUCTURE");
 
     // SupplyTemp is met below Favorites first, but belongs to AHU1; Setpoint is a device value that is not monitored.
     JsonNode device = get("/api/devices/" + encode("ns=2;s=BACnet/Device_1001/AHU1"), HttpStatus.OK);

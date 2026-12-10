@@ -26,6 +26,8 @@ import org.eclipse.milo.opcua.sdk.client.OpcUaClient;
 import org.eclipse.milo.opcua.sdk.core.AccessLevel;
 import org.eclipse.milo.opcua.sdk.core.typetree.DataType;
 import org.eclipse.milo.opcua.sdk.core.typetree.DataTypeTree;
+import org.eclipse.milo.opcua.sdk.core.typetree.ObjectType;
+import org.eclipse.milo.opcua.sdk.core.typetree.ObjectTypeTree;
 import org.eclipse.milo.opcua.sdk.core.typetree.VariableType;
 import org.eclipse.milo.opcua.sdk.core.typetree.VariableTypeTree;
 import org.eclipse.milo.opcua.stack.core.AttributeId;
@@ -47,6 +49,7 @@ import org.eclipse.milo.opcua.stack.core.types.structured.EUInformation;
 import org.eclipse.milo.opcua.stack.core.types.structured.Range;
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId;
 import org.eclipse.milo.opcua.stack.core.types.structured.ReferenceDescription;
+import org.eclipse.milo.opcua.stack.core.util.Tree;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -126,20 +129,37 @@ final class AddressSpaceCrawler {
   private final SensorDetector detector;
   private final NamespaceTable namespaceTable;
   private final List<BrowsePathPattern> excludePaths;
+  private final TypeRefs excludeTypes;
+  private final ObjectTypeTree objectTypes;
+  private final boolean collectInterfaces;
   private final Stats stats = new Stats();
   private final Map<String, Candidate> candidates = new LinkedHashMap<>();
   private final Map<String, NodeEntry> nodes = new LinkedHashMap<>();
+  private Map<String, List<String>> interfaces = Map.of();
 
-  AddressSpaceCrawler(OpcUaClient client, OpcUaClientProperties.Discovery config, SensorDetector detector) {
+  /**
+   * @param objectTypes the server's ObjectTypeTree, or null when it is not read: exclude-types then
+   *     matches the listed types only, not their subtypes
+   * @param collectInterfaces read the Interfaces (HasInterface) of Objects that own variables, for
+   *     the device rule NAMEPLATE_INTERFACE
+   */
+  AddressSpaceCrawler(OpcUaClient client, OpcUaClientProperties.Discovery config, SensorDetector detector,
+      ObjectTypeTree objectTypes, boolean collectInterfaces) {
     this.client = client;
     this.config = config;
     this.detector = detector;
     this.namespaceTable = client.getNamespaceTable();
     this.excludePaths = BrowsePathPattern.compileAll(config.excludePaths());
+    this.objectTypes = objectTypes;
+    this.excludeTypes = TypeRefs.resolve(config.excludeTypes(), namespaceTable, objectTypes);
+    this.collectInterfaces = collectInterfaces;
   }
 
   Result run() throws UaException {
     crawl();
+    if (collectInterfaces) {
+      interfaces = readInterfaces();
+    }
     readVariableAttributes();
     readEngineeringProperties();
     List<SensorDefinition> sensors = classify();
@@ -228,10 +248,16 @@ final class AddressSpaceCrawler {
       log.debug("Excluded by opcua.discovery.exclude-paths: {}", path);
       return;
     }
-    record(key, reference, parent, path);
     NodeId typeDefinition = reference.getTypeDefinition() == null
         ? null
         : reference.getTypeDefinition().toNodeId(namespaceTable).orElse(null);
+    // Server infrastructure (Server, Aliases, events and alarms, state machines) by its type.
+    if (reference.getNodeClass() == NodeClass.Object && excludeTypes.matches(typeDefinition)) {
+      stats.excludedNodes++;
+      log.debug("Excluded by opcua.discovery.exclude-types: {} ({})", path, typeDefinition.toParseableString());
+      return;
+    }
+    record(key, reference, parent, path);
     // A property can also be reached by another reference: DI's Identification folder Organizes the
     // nameplate properties (Manufacturer, SerialNumber, ...) of its device. It is still metadata:
     // listed in the inventory, but neither browsed further nor monitored.
@@ -312,9 +338,96 @@ final class AddressSpaceCrawler {
           name.apply(e.typeDefinition()),
           e.typeDefinition() == null || e.typeDefinition().isNull()
               ? null
-              : NodeIdMapper.toExpandedString(e.typeDefinition(), namespaceTable)));
+              : NodeIdMapper.toExpandedString(e.typeDefinition(), namespaceTable),
+          interfaces.getOrDefault(e.key(), List.of())));
     }
     return list;
+  }
+
+  /**
+   * The Interfaces of every Object that owns a variable: its own HasInterface references and those
+   * of its type and supertypes (an Interface on a type applies to all its instances). Types are
+   * browsed once each; standard (namespace 0) types are skipped, as no nameplate Interface is
+   * defined on them.
+   */
+  private Map<String, List<String>> readInterfaces() {
+    Set<String> owners = new HashSet<>();
+    for (NodeEntry e : nodes.values()) {
+      if (e.nodeClass() == NodeClass.Variable) {
+        owners.addAll(e.parentKeys());
+      }
+    }
+    Map<String, NodeId> objects = new LinkedHashMap<>();
+    Map<String, List<NodeId>> typeChains = new HashMap<>();
+    Set<NodeId> types = new LinkedHashSet<>();
+    for (NodeEntry e : nodes.values()) {
+      if (e.nodeClass() != NodeClass.Object || !owners.contains(e.key()) || NodeIds.FolderType.equals(e.typeDefinition())) {
+        continue;
+      }
+      try {
+        objects.put(e.key(), NodeIdMapper.toNodeId(e.key(), namespaceTable));
+      } catch (IllegalArgumentException ex) {
+        continue;
+      }
+      List<NodeId> chain = typeChain(e.typeDefinition());
+      typeChains.put(e.key(), chain);
+      types.addAll(chain);
+    }
+    if (objects.isEmpty()) {
+      return Map.of();
+    }
+    List<NodeId> sources = new ArrayList<>(objects.values());
+    sources.addAll(types);
+    Map<NodeId, List<String>> found = new HashMap<>();
+    try {
+      for (int from = 0; from < sources.size(); from += config.browseBatchSize()) {
+        List<NodeId> batch = sources.subList(from, Math.min(sources.size(), from + config.browseBatchSize()));
+        List<AddressSpaceBrowser.Outcome> outcomes = AddressSpaceBrowser.browseAll(
+            client, batch.stream().map(AddressSpaceBrowser::interfacesOf).toList(),
+            config.maxReferencesPerNode(), stats.calls);
+        for (int i = 0; i < batch.size(); i++) {
+          List<String> targets = outcomes.get(i).references().stream()
+              .map(r -> NodeIdMapper.toExpandedString(r.getNodeId(), namespaceTable))
+              .toList();
+          if (!targets.isEmpty()) {
+            found.put(batch.get(i), targets);
+          }
+        }
+      }
+    } catch (UaException e) {
+      String message = "Interfaces (HasInterface) could not be read, the device rule NAMEPLATE_INTERFACE "
+          + "finds nothing this run: " + e.getMessage();
+      stats.errors.add(message);
+      log.warn(message);
+      return Map.of();
+    }
+    Map<String, List<String>> result = new HashMap<>();
+    objects.forEach((key, id) -> {
+      Set<String> all = new LinkedHashSet<>(found.getOrDefault(id, List.of()));
+      typeChains.getOrDefault(key, List.of()).forEach(t -> all.addAll(found.getOrDefault(t, List.of())));
+      if (!all.isEmpty()) {
+        result.put(key, List.copyOf(all));
+      }
+    });
+    log.debug("Interfaces read for {} objects and {} types: {} objects implement one", objects.size(), types.size(),
+        result.size());
+    return result;
+  }
+
+  /** The type and its supertypes outside namespace 0 (supertypes only with the ObjectTypeTree). */
+  private List<NodeId> typeChain(NodeId type) {
+    List<NodeId> chain = new ArrayList<>();
+    Set<NodeId> seen = new HashSet<>();
+    NodeId current = type;
+    while (current != null && current.isNotNull() && current.getNamespaceIndex().intValue() != 0 && seen.add(current)) {
+      chain.add(current);
+      if (objectTypes == null) {
+        break;
+      }
+      Tree<ObjectType> node = objectTypes.getTreeNode(current);
+      current = node == null || node.getParent() == null ? null : node.getParent().getValue().getNodeId();
+    }
+    return chain;
   }
 
   /** BrowseNames of type and reference type nodes, in one batched Read; unreadable ones are left out. */

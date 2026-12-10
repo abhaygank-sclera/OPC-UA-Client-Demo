@@ -72,6 +72,11 @@
   .tag { display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px;
     font-weight: 500; color: var(--ink-2); white-space: nowrap; }
   .tag.live { border-color: var(--good); color: var(--ink); }
+  .tag.rule { border-style: dashed; cursor: help; }
+  .dev-parent { font-size: 12px; color: var(--ink-2); }
+  dl.kv dt.nameplate::after { content: " \00B7 nameplate"; font-size: 11px; color: var(--ink-2); }
+  ul.methods { margin: 0; padding-left: 18px; font-size: 13px; }
+  ul.methods li span { color: var(--ink-2); font-family: var(--mono); font-size: 12px; }
   .device-body { border-top: 1px solid var(--grid); padding: 14px 16px 16px; display: grid; gap: 16px; }
   .device-body[hidden] { display: none; }
   .panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -135,8 +140,11 @@
   <div id="devices" style="display:grid;gap:12px"><div class="card empty">Loading devices…</div></div>
 </main>
 <footer>
-  A device is the nearest Object above discovered variables that is not a folder, a DI ParameterSet or MethodSet, an alarm,
-  condition or state machine, or an excluded path (<span class="mono">opcua.devices.exclude-paths</span>).
+  Devices are found by OPC UA markers first: a DI device type, a child of DeviceSet or Machines, a nameplate interface,
+  an Identification group, nameplate properties or a vendor type (<span class="mono">opcua.devices.rules</span>); the tag on
+  each device says which one, hover it for the details. Variables no device claims belong to the nearest Object above them
+  that is not a folder (<span class="tag rule">STRUCTURE</span>). Folders, alarms, state machines and excluded paths
+  (<span class="mono">opcua.devices.exclude-paths</span>) are never devices.
   Values marked <span class="tag live">live</span> stream from the subscription; the others are read from the server every
   <span id="poll-seconds">5</span> s while their device is open. Click a variable for all its attributes.
 </footer>
@@ -309,9 +317,9 @@ async function loadList() {
 function matches(card, q) {
   if (!q) return true;
   const d = card.d;
-  if ([d.displayName, d.name, d.path, d.typeDefinition].some(t => t && t.toLowerCase().includes(q))) return true;
+  if ([d.displayName, d.name, d.path, d.typeDefinition, d.detectedBy].some(t => t && t.toLowerCase().includes(q))) return true;
   const det = card.details;
-  return !!det && [...det.values, ...det.properties].some(v => v.name.toLowerCase().includes(q));
+  return !!det && [...det.values, ...det.properties, ...(det.methods || [])].some(v => v.name.toLowerCase().includes(q));
 }
 
 function renderList() {
@@ -351,6 +359,9 @@ function renderSummary(shown) {
     parts.push(' · ', el('b', { text: S.list.variablesOutsideDevices }), ' variables outside devices not shown (',
       el('a', { href: '/index.html', text: 'all sensors' }), ')');
   }
+  if (S.list.detection === 'structure') {
+    parts.push(' · structure rule only (opcua.devices.detection: structure)');
+  }
   if (S.list.typeTreeLoaded === false) {
     parts.push(' · grouped by type names until the server\'s type definitions have been read');
   }
@@ -379,16 +390,20 @@ function cardFor(d) {
 function renderHead(c) {
   const d = c.d;
   const count = (n, one, many) => el('span', {}, el('b', { text: n }), ' ' + (n === 1 ? one : many));
+  const parent = d.parentDevice && S.list ? S.list.devices.find(p => p.nodeId === d.parentDevice) : null;
   c.header.replaceChildren(...[
     chevron(),
     el('span', { class: 'dev-title' },
       el('span', { class: 'dev-name', text: d.displayName || d.name }),
-      el('span', { class: 'dev-path', text: d.path })),
+      el('span', { class: 'dev-path', text: d.path }),
+      parent ? el('span', { class: 'dev-parent', text: 'part of ' + (parent.displayName || parent.name) }) : null),
     d.typeDefinition ? el('span', { class: 'tag', text: d.typeDefinition }) : null,
+    d.detectedBy ? el('span', { class: 'tag rule', text: 'found by ' + d.detectedBy, title: d.detectedReason || '' }) : null,
     el('span', { class: 'spacer' }),
     el('span', { class: 'dev-counts' },
       count(d.values, 'value', 'values'), count(d.monitored, 'live', 'live'),
-      count(d.properties, 'property', 'properties'))].filter(Boolean));
+      count(d.properties, 'property', 'properties'),
+      d.methods ? count(d.methods, 'method', 'methods') : null)].filter(Boolean));
 }
 
 function toggle(c, open = !c.open) {
@@ -425,7 +440,7 @@ function renderBody(c) {
   c.rows = new Map();
   c.notice = el('div', { class: 'notice', hidden: true });
   renderNotice(c, det.readError);
-  c.body.replaceChildren(
+  c.body.replaceChildren(...[
     c.notice,
     el('div', { class: 'panels' },
       el('div', {}, el('h3', {}, 'Attributes', el('span', { class: 'sub', text: 'of the device object' })), attributesList(det.attributes)),
@@ -435,7 +450,11 @@ function renderBody(c) {
       el('h3', {}, 'Live data',
         el('span', { class: 'sub', text: `${det.values.length} variables` }),
         readButton(c)),
-      valuesTable(c, det.values)));
+      valuesTable(c, det.values)),
+    det.methods && det.methods.length ? el('div', {},
+      el('h3', {}, 'Methods', el('span', { class: 'sub', text: 'listed, not called' })),
+      el('ul', { class: 'methods' }, det.methods.map(m =>
+        el('li', { title: m.nodeId }, m.name, ' ', el('span', { text: m.nodeId }))))) : null].filter(Boolean));
 }
 
 function renderNotice(c, message) {
@@ -473,12 +492,12 @@ function propertiesList(c, properties) {
     const dd = el('dd');
     c.rows.set(p.nodeId, { v: p, dv: null, property: true, dd });
     applyValue(c, p.nodeId, p.value, false);
-    return [el('dt', { text: p.name, title: p.nodeId }), dd];
+    return [el('dt', { text: p.name, title: p.nodeId, class: p.identification ? 'nameplate' : null }), dd];
   }));
 }
 
 function valuesTable(c, values) {
-  if (!values.length) return el('div', { class: 'muted', text: 'This device has properties only.' });
+  if (!values.length) return el('div', { class: 'muted', text: 'No data variables of its own.' });
   const tbody = el('tbody');
   for (const v of values) {
     const live = v.monitoring === 'MONITORED';

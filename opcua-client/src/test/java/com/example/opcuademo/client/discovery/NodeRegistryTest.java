@@ -13,7 +13,7 @@ class NodeRegistryTest {
   private final NodeRegistry registry = new NodeRegistry(new OpcUaMetrics(new SimpleMeterRegistry()));
 
   private static NodeSummary node(String id, String nodeClass) {
-    return new NodeSummary(id, "2:" + id, id, nodeClass, "Objects/" + id, "i=85", null, "Organizes", null, null);
+    return new NodeSummary(id, "2:" + id, id, nodeClass, "Objects/" + id, "i=85", null, "Organizes", null, null, null);
   }
 
   @Test

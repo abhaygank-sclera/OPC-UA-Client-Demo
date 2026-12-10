@@ -19,6 +19,8 @@ import java.util.List;
  * @param referenceType the reference from the parent, e.g. Organizes, HasComponent, HasProperty
  * @param typeDefinition the TypeDefinition of an Object or Variable, e.g. FolderType (null otherwise)
  * @param typeDefinitionId the TypeDefinition as expanded NodeId (null when there is none)
+ * @param interfaces Interfaces of an Object (HasInterface, OPC UA Part 3 4.10), from the Object and
+ *     its type and supertypes, as expanded NodeIds; empty for other nodes and when they were not read
  */
 public record NodeSummary(
     String nodeId,
@@ -30,11 +32,13 @@ public record NodeSummary(
     List<String> parentNodeIds,
     String referenceType,
     String typeDefinition,
-    String typeDefinitionId) {
+    String typeDefinitionId,
+    List<String> interfaces) {
 
   public NodeSummary {
     parentNodeIds = parentNodeIds == null || parentNodeIds.isEmpty()
         ? (parentNodeId == null ? List.of() : List.of(parentNodeId))
         : List.copyOf(parentNodeIds);
+    interfaces = interfaces == null ? List.of() : List.copyOf(interfaces);
   }
 }

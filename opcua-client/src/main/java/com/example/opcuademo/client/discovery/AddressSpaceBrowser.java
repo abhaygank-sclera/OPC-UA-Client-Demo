@@ -62,6 +62,20 @@ public final class AddressSpaceBrowser {
         uint(BrowseResultMask.All.getValue()));
   }
 
+  /**
+   * Forward HasInterface references (OPC UA Part 3 4.10.2): the Interfaces an Object or ObjectType
+   * implements. HasInterface is non-hierarchical, so {@link #hierarchicalChildren} does not see it.
+   */
+  public static BrowseDescription interfacesOf(NodeId nodeId) {
+    return new BrowseDescription(
+        nodeId,
+        BrowseDirection.Forward,
+        NodeIds.HasInterface,
+        true,
+        uint(0),
+        uint(BrowseResultMask.All.getValue()));
+  }
+
   /** References of every type in both directions, to nodes of every NodeClass, all result fields. */
   public static BrowseDescription allReferences(NodeId nodeId) {
     return new BrowseDescription(

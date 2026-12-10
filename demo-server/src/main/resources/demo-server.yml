@@ -26,6 +26,9 @@ demo:
   # Namespace URIs registered before the sensor namespace; each moves it one index up (ns=2 -> ns=3),
   # e.g. to show that a client keeping nsu= NodeIds survives a restart with other indexes.
   extra-namespaces: []
+  # A DeviceSet with devices modelled after the OPC UA Devices companion spec (DI): try the client's
+  # standards-based device detection (Devices page: "found by"). Off: the address space the tests count on.
+  di-devices: false
   simulation:
     enabled: true
     update-interval-ms: 500

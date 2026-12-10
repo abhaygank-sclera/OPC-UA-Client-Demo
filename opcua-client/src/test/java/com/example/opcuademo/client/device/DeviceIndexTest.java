@@ -37,7 +37,7 @@ class DeviceIndexTest {
     String parentPath = nodes.stream().filter(n -> n.nodeId().equals(first)).map(NodeSummary::path)
         .findFirst().orElse("Objects");
     NodeSummary node = new NodeSummary(id, "2:" + id, id, nodeClass, parentPath + "/" + id, first,
-        List.of(parents), reference, type, null);
+        List.of(parents), reference, type, null, null);
     nodes.add(node);
     return node;
   }

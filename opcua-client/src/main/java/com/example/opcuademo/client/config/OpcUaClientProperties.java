@@ -12,6 +12,7 @@ import jakarta.validation.constraints.Pattern;
 import java.time.Duration;
 import java.util.List;
 import com.example.opcuademo.client.discovery.BrowsePathPattern;
+import com.example.opcuademo.client.discovery.TypeRefs;
 import java.util.regex.PatternSyntaxException;
 import org.eclipse.milo.opcua.stack.core.security.SecurityPolicy;
 import org.eclipse.milo.opcua.stack.core.types.enumerated.DataChangeTrigger;
@@ -106,6 +107,11 @@ public record OpcUaClientProperties(
    *     sensors (rules 1 to 3) are monitored; every node is still discovered either way
    * @param excludePaths browse-path patterns of subtrees to skip, e.g. {@code Objects/ComplianceNodes}
    *     or <code>&#42;&#42;/Alarms</code>; see {@link BrowsePathPattern}
+   * @param excludeTypes ObjectTypes whose instances are skipped with everything below them, subtypes
+   *     included: server infrastructure rather than data. Each entry is a NodeId ({@code i=2004},
+   *     {@code nsu=...;i=...}) or a type's BrowseName ({@code MyAlarmType}). Default: ServerType,
+   *     AliasNameCategoryType, BaseEventType (events, conditions, alarms) and StateMachineType. Empty
+   *     turns it off. The Server object, Types and Views are skipped by NodeId either way
    * @param rescanInterval how often the address space is crawled again to find added or removed
    *     nodes; 0 turns the periodic rescan off
    * @param watchModelChanges subscribe to the server's model change events (GeneralModelChangeEvent)
@@ -128,6 +134,7 @@ public record OpcUaClientProperties(
       @Valid @NotNull @DefaultValue Fallback fallback,
       @DefaultValue("true") boolean includeAllVariables,
       List<@NotBlank String> excludePaths,
+      @DefaultValue({"i=2004", "i=23456", "i=2041", "i=2299"}) List<@NotBlank String> excludeTypes,
       @NotNull @DefaultValue("30s") Duration rescanInterval,
       @DefaultValue("true") boolean watchModelChanges,
       @DefaultValue("false") boolean liveValuesOnly,
@@ -135,6 +142,12 @@ public record OpcUaClientProperties(
 
     public Discovery {
       excludePaths = excludePaths == null ? List.of() : List.copyOf(excludePaths);
+      excludeTypes = excludeTypes == null ? List.of() : List.copyOf(excludeTypes);
+    }
+
+    @AssertTrue(message = "discovery.exclude-types contains an invalid NodeId")
+    public boolean isExcludeTypesValid() {
+      return TypeRefs.isValid(excludeTypes);
     }
 
     @AssertTrue(message = "discovery.rescan-interval must be 0 (off) or at least 1 second")
@@ -207,18 +220,52 @@ public record OpcUaClientProperties(
   }
 
   /**
-   * The Devices page and {@code /api/devices}: which discovered Objects count as devices. A device
-   * is the nearest Object above a variable that is not a folder (FolderType or a subtype), not a DI
-   * ParameterSet or MethodSet, not an event, condition or state machine, and not excluded here.
+   * The Devices page and {@code /api/devices}: which discovered Objects count as devices (see
+   * docs/DEVICE-DETECTION.md).
    *
+   * @param detection {@code standard}: the rules of {@code rules}, strongest first (OPC UA DI and
+   *     Machinery markers, nameplate data, vendor types, then the structure rule for what is left);
+   *     {@code structure}: only the structure rule, the nearest Object above a variable that is not
+   *     a folder, as before the standard rules existed ({@code paths}, {@code types} and
+   *     {@code rules} are then ignored)
    * @param excludePaths browse-path patterns of Objects that are never devices, together with
    *     everything below them, e.g. {@code Objects/ServerControl} (Prosys' simulation controls);
    *     see {@link BrowsePathPattern}
+   * @param paths rule CONFIGURED: browse-path patterns of Objects that are devices, folders included,
+   *     e.g. {@code Objects/Channel1/*} for a gateway that shows every device as a folder of tags
+   * @param types rule CONFIGURED: ObjectTypes whose instances are devices, subtypes included; a NodeId
+   *     ({@code nsu=...;i=...}) or a type's BrowseName ({@code PumpType})
+   * @param rules the rules that may find devices; leave one out to switch it off for a server where
+   *     it misfires. They are always tried in the order of {@link DeviceRule}
    */
-  public record Devices(List<@NotBlank String> excludePaths) {
+  public record Devices(
+      @NotNull @DefaultValue("standard") DeviceDetection detection,
+      List<@NotBlank String> excludePaths,
+      List<@NotBlank String> paths,
+      List<@NotBlank String> types,
+      @DefaultValue({"CONFIGURED", "DI_TYPE", "ENTRY_POINT", "NAMEPLATE_INTERFACE", "IDENTIFICATION",
+          "NAMEPLATE_PROPERTIES", "VENDOR_TYPE", "STRUCTURE"}) List<@NotNull DeviceRule> rules) {
 
     public Devices {
       excludePaths = excludePaths == null ? List.of() : List.copyOf(excludePaths);
+      paths = paths == null ? List.of() : List.copyOf(paths);
+      types = types == null ? List.of() : List.copyOf(types);
+      rules = rules == null ? List.of() : List.copyOf(rules);
+    }
+
+    @AssertTrue(message = "devices.paths contains an invalid pattern")
+    public boolean isPathsValid() {
+      try {
+        paths.forEach(BrowsePathPattern::compile);
+        return true;
+      } catch (IllegalArgumentException e) {
+        return false;
+      }
+    }
+
+    @AssertTrue(message = "devices.types contains an invalid NodeId")
+    public boolean isTypesValid() {
+      return TypeRefs.isValid(types);
     }
 
     @AssertTrue(message = "devices.exclude-paths contains an invalid pattern")

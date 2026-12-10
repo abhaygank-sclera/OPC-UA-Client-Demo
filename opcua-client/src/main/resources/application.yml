@@ -62,6 +62,10 @@ opcua:
     # Subtrees to skip, as browse-path globs: * = within one segment, ** = any depth.
     #   e.g. ["Objects/ComplianceNodes", "**/Alarms"]
     exclude-paths: []
+    # Server infrastructure skipped by its type, subtypes included (NodeIds or type names): ServerType,
+    # AliasNameCategoryType, BaseEventType (events, conditions, alarms), StateMachineType. [] = off,
+    # as before this setting existed (the Server object, Types and Views are skipped either way).
+    exclude-types: ["i=2004", "i=23456", "i=2041", "i=2299"]
     # Keeping the sensor set up to date while running:
     rescan-interval: 30s           # crawl again this often; added/removed nodes appear without a restart (0 = off)
     watch-model-changes: true      # also rescan ~1 s after the server sends a GeneralModelChangeEvent
@@ -88,8 +92,18 @@ opcua:
   # Devices page (/devices.html, /api/devices): a device is the nearest non-folder Object above a
   # variable; folders, DI ParameterSet/MethodSet, alarms, conditions and state machines are not devices.
   devices:
+    # standard: OPC UA markers first (DI types, DeviceSet/Machines, nameplate interfaces and properties,
+    #   vendor types), then the structure rule for the variables no device claims (docs/DEVICE-DETECTION.md).
+    # structure: only the nearest Object above each variable that is not a folder (the rule used before).
+    detection: standard
     exclude-paths:                 # Objects that are never devices, with everything below them
       - Objects/ServerControl      # Prosys Simulation Server's simulation controls
+    # Rule CONFIGURED, for servers whose model says nothing about devices (e.g. a gateway that shows
+    # each device as a folder of tags): browse-path globs, folders allowed, and ObjectTypes (with subtypes).
+    paths: []                      # e.g. ["Objects/Channel1/*"]
+    types: []                      # e.g. ["PumpType", "nsu=http://example.com/plant/;i=1001"]
+    # The rules that may find devices; leave one out to switch it off. Always tried in this order.
+    rules: [CONFIGURED, DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE, IDENTIFICATION, NAMEPLATE_PROPERTIES, VENDOR_TYPE, STRUCTURE]
 
 management:
   endpoints:

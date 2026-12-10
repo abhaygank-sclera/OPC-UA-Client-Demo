@@ -7,10 +7,12 @@ space:
 * which nodes are a device's **properties** (nameplate, identification, settings), and
 * which nodes are its **variables** (measurements, parameters, process data),
 
-and turns it into a detection algorithm and an implementation plan for this client.
+and turns it into a detection algorithm, which this client implements.
 
-> **Status:** reference and plan. The client today uses the simpler structure rule described in
-> [README §4, "Devices"](../README.md#devices); nothing in section 7 is implemented yet.
+> **Status:** implemented (section 7 says how, and where it differs from the first plan). It is
+> the default (`opcua.devices.detection: standard`); `structure` brings back the simpler rule the
+> client used first. How it fits into the rest of the client is in
+> [HOW-IT-WORKS.md, section 6](HOW-IT-WORKS.md#6-device-detection-and-device-data).
 
 * [1. In short](#1-in-short)
 * [2. Words used](#2-words-used)
@@ -18,7 +20,7 @@ and turns it into a detection algorithm and an implementation plan for this clie
 * [4. Detection algorithm](#4-detection-algorithm)
 * [5. Applied to the servers in this project](#5-applied-to-the-servers-in-this-project)
 * [6. Limits](#6-limits)
-* [7. Implementation plan for this client](#7-implementation-plan-for-this-client)
+* [7. Implementation in this client](#7-implementation-in-this-client)
 * [8. Sources](#8-sources)
 
 ---
@@ -378,101 +380,84 @@ what has not been verified yet.
 
 ### 6.3 Not verified yet
 
-* Nothing in section 7 is implemented.
-* Neither server in this project implements DI or Machinery, so rules 1 and 3 and the standard
-  entry points are checked against the specifications only, not against a real server. Phase 5
-  adds a DI-shaped device to the demo server to test them end to end.
+* Neither real server in this project (Prosys, the demo server in its default form) implements DI
+  or Machinery. Rules 1, 2 (by NodeId) and 3 are tested against the demo server's optional
+  DI-shaped devices (`demo.di-devices: true`, `DeviceDetectionIT`), which follow the
+  specification's NodeIds, but not against a real DI or Machinery server.
 * The cost of the extra HasInterface browse on very large servers has not been measured.
 
 ### 6.4 Safety nets
 
 * Every device shows the rule that found it (`detectedBy`), so a wrong result is visible on the
   Devices page and in the API.
-* Rules can be switched off per server (`opcua.devices.rules`).
+* Rules can be switched off per server (`opcua.devices.rules`), and
+  `opcua.devices.detection: structure` switches back to the structure rule alone.
 * Rule 0 names the devices by hand where the server's model says nothing.
 * `opcua.discovery.exclude-paths` and `opcua.devices.exclude-paths` remove what does not belong.
 
 ---
 
-## 7. Implementation plan for this client
+## 7. Implementation in this client
 
-Phased, each phase usable on its own. Not implemented yet.
+Implemented on 2026-12-10. The runtime behaviour is described in
+[HOW-IT-WORKS.md, section 6](HOW-IT-WORKS.md#6-device-detection-and-device-data); this section maps
+the algorithm onto the code and lists where the implementation differs from the first plan.
 
-### Phase 1: skip infrastructure by type
+### Settings
 
-* New setting `opcua.discovery.exclude-types`, default ServerType (`i=2004`), AliasNameCategoryType
-  (`i=23456`), BaseEventType (`i=2041`) and StateMachineType (`i=2299`), each with its subtypes.
-* Checked in `AddressSpaceCrawler.follow()`
-  (`opcua-client/src/main/java/com/example/opcuademo/client/discovery/AddressSpaceCrawler.java`,
-  L194) against the TypeDefinition that every Browse result already carries (the browse asks for
-  all result fields). Subtypes through the server's ObjectTypeTree, read without blocking by
-  `discovery/TypeTrees.java`.
-* It replaces the NodeId check in `isExcluded()` (L355–362) for the Server object. `Types` and
-  `Views` stay excluded by NodeId (they are folders, not instances of a special type), and
-  `skip-namespace-zero` stays as an option.
+| Setting | Default | Purpose |
+|---|---|---|
+| `opcua.devices.detection` | `standard` | `standard`: rules 0–7. `structure`: only rule 7, as before. |
+| `opcua.devices.rules` | all eight | The rules that may fire. The order is fixed (section 4). |
+| `opcua.devices.paths` | `[]` | Rule 0: browse-path globs of devices, folders allowed. |
+| `opcua.devices.types` | `[]` | Rule 0: ObjectTypes (NodeId or BrowseName) whose instances, subtypes included, are devices. |
+| `opcua.devices.exclude-paths` | `Objects/ServerControl` | Never devices, with everything below them (unchanged). |
+| `opcua.discovery.exclude-types` | ServerType, AliasNameCategoryType, BaseEventType, StateMachineType | Step 1: skipped by discovery with their subtree, subtypes included. `[]` turns it off. |
 
-### Phase 2: collect the markers
+### Where each part is
 
-* **Interfaces:** one extra Browse for HasInterface (`i=17603`), batched, only for Objects that own
-  variables, and once per ObjectType (cached, including its supertypes).
-  `discovery/AddressSpaceBrowser.java` already has a browse of all references in both directions
-  (L69) that a filtered variant can reuse.
-* New field `interfaces` in `model/NodeSummary.java`.
-* **AddIns** need nothing new: HasAddIn arrives as the `referenceType` of the node.
-* **Entry points:** at the start of a run, look up the DI and Machinery namespace URIs in the
-  NamespaceArray (`NodeIdMapper` already converts `nsu=` NodeIds) and add `DeviceSet` and
-  `Machines` to the browse roots when present. Without them, note an Object directly below
-  `Objects` named `DeviceSet` or `Machines` (any namespace) as a half-done entry point (step 0).
-  Discovery already records it with its children, so no extra browse is needed.
+| Part of the algorithm | Code |
+|---|---|
+| Step 1, infrastructure by type | `AddressSpaceCrawler.follow` with `discovery/TypeRefs.java`; subtypes through the ObjectTypeTree, which a crawl waits up to 15 s for. The Server, Types and Views NodeId check stays. |
+| HasInterface markers | `AddressSpaceCrawler.readInterfaces`, `AddressSpaceBrowser.interfacesOf`; stored as `interfaces` on `model/NodeSummary.java`. Only for Objects that own a variable, and for their types and supertypes outside namespace 0, each type once. |
+| Step 0, entry points | `DeviceClassifier.isEntryPoint`: DI `DeviceSet` and Machinery `Machines` by NodeId with namespace URI, or an Object named so directly below Objects. |
+| Step 2, rules 0–6 | `device/DeviceClassifier.java` (`detect`), with type checks from `DeviceService.kinds`. |
+| Steps 3 and 5, boundary and duplicates | `device/DeviceIndex.java` (`build` with a classifier): a breadth-first walk upwards over all parents, keyed by NodeId. |
+| Rule 7, structure | `DeviceIndex.build` without a classifier (mode `structure`), and the fallback of the standard build. |
+| Step 4, roles | `DeviceIndex.kind` and `member`: PROPERTY (with `identification`), VALUE, METHOD. |
+| API and page | `DeviceService` (`detectedBy`, `detectedReason`, `parentDevice`, `methods`), `devices.html` ("found by" tag, "part of", nameplate marks, Methods list). |
+| Tests | `DeviceClassifierTest` (every rule, sub-devices, rules switched off, the demo layout giving the same result as the structure rule), `TypeRefsTest`, `DeviceSettingsBindingTest`, `DeviceDetectionIT` (the demo server with `demo.di-devices: true`: DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE and STRUCTURE end to end). |
 
-### Phase 3: the rules
+### Where it differs from the first plan
 
-* New `device/DeviceClassifier` with rules 0–7 of section 4, in a configurable order
-  (`opcua.devices.rules`, default all, strongest first), so a rule can be switched off for a
-  server where it misfires.
-* **Rule 0:** new settings `opcua.devices.paths` and `opcua.devices.types` in the `Devices` record
-  of `config/OpcUaClientProperties.java`, next to `excludePaths`. Paths are compiled with
-  `discovery/BrowsePathPattern` (the same glob syntax as `exclude-paths`); types are matched with
-  their subtypes like rule 1, by type name or by NodeId with namespace URI. A configured path may
-  name a folder: it overrides "folders are never devices".
-* **Rule 2:** direct children of the standard `DeviceSet` / `Machines` (by NodeId), or of the
-  half-done entry point found in phase 2 (by name, reported as such).
-* Type tests with `ObjectTypeTree.isSubtypeOf` and NodeIds given with the namespace URI.
-* It replaces the device choice in `DeviceIndex.owner()`
-  (`device/DeviceIndex.java`, L136) and keeps its breadth-first walk for the boundary (step 3):
-  passing through folders and containers, stopping at sub-devices, absorbing unmarked parts.
+* **Entry points are not extra browse roots.** DI and Machinery place `DeviceSet` and `Machines`
+  below Objects, so discovery already reaches them; they are recognised by their NodeId with
+  namespace URI, which is the same on every server.
+* **The rule order is fixed.** `opcua.devices.rules` switches rules on and off; a different order
+  would only change which label a device gets, not whether it is found.
+* **`Identification` is a sub-group** like ParameterSet. Machinery's Identification AddIn
+  implements the nameplate interfaces itself; as a group it is never a device, and its
+  properties belong to the machine.
+* **Rule 6 leaves out DI and Machinery types.** Their other types (FunctionalGroupType,
+  MachineComponentsType, AddIn types) are not devices, and their device types are covered by
+  rules 1–3.
+* **Only devices found by a rule absorb plain parts.** A STRUCTURE device takes only variables
+  with no device above them, so the result does not depend on the order of discovery.
+* **Methods** are listed only in standard mode, and a method alone never makes a device.
+* **`exclude-types` keeps the NodeId checks.** The Server object, Types and Views are skipped
+  whatever the setting, so `[]` gives exactly the discovery the client had before.
 
-### Phase 4: API and Devices page
-
-* `detectedBy` on `DeviceService.DeviceSummary`; `role` (`PROPERTY`, `VALUE`, `METHOD`) and an
-  `identification` flag on `DeviceVariable`; sub-devices listed under their parent.
-* The Devices page shows a small "found by" tag per device and groups the Identification
-  properties.
-
-### Phase 5: tests
-
-* Unit tests per rule with synthetic `NodeSummary` lists, in the style of
-  `src/test/.../device/DeviceIndexTest.java`: a configured folder device and a configured type, a
-  DI device, a `BaseObjectType` child of the standard DeviceSet, a Prosys-like `DeviceSet` matched
-  by name, a Machinery machine, an interface on the type only, an Identification AddIn, nameplate
-  names only, a vendor type, the structure fallback, a sub-device, a device reachable twice.
-* The demo server gets a small DI-shaped device (types in the DI namespace URI with the official
-  numbers) so an integration test can assert `detectedBy = DI_TYPE` end to end.
-
-### Phase 6: documentation
-
-README §4 "Devices", `docs/AUTO-DISCOVERY.md` and `docs/PROJECT-STRUCTURE.md`.
-
-### Risks and how the plan handles them
+### Risks and how they are handled
 
 | Risk | Handling |
 |---|---|
-| A server leaves out HasSubtype on the supertype (only the inverse is required, Part 3 §5.5.2) | Walk from the subtype upwards, as Milo's type tree does; fall back to type names while the tree is not read |
-| The extra HasInterface browse costs time on large servers | Only for Objects that own variables; ObjectType results cached per session |
+| A server leaves out HasSubtype on the supertype (only the inverse is required, Part 3 §5.5.2) | Milo's type tree is built from the supertypes down, so such a type is missing from it; while it is missing, rules fall back to exact NodeIds and type names |
+| The extra HasInterface browse costs time on large servers | Only for Objects that own variables; each type once per run; skipped when `NAMEPLATE_INTERFACE` is off or detection is `structure` |
 | A device reachable from DeviceSet and from a topology or Favorites | Counted once by NodeId (step 5) |
-| Modular devices | Sub-devices listed under their root device |
-| A heuristic rule (2 by name, 5 or 6) misfires on a particular server | Rules can be switched off in `opcua.devices.rules`; `exclude-paths` stays available; `detectedBy` shows which rule fired |
+| Modular devices | Sub-devices listed with `parentDevice`; a root with only sub-devices is listed too |
+| A heuristic rule (2 by name, 5 or 6) misfires on a particular server | Switch it off in `opcua.devices.rules`; `exclude-paths` stays available; `detectedBy` shows which rule fired |
 | The server's model says nothing about devices | Rule 0 (`opcua.devices.paths`, `opcua.devices.types`) |
+| The new rules give a worse result on a server | `opcua.devices.detection: structure` |
 
 Section 6 lists the cases no rule covers.
 

@@ -71,6 +71,13 @@ public class DemoServerSettings {
    */
   private List<String> extraNamespaces = new ArrayList<>();
 
+  /**
+   * Add a few devices modelled after the OPC UA Devices companion specification (DI): a DeviceSet,
+   * a device of a DeviceType subtype, a device with a nameplate interface (see {@link DiNamespace}).
+   * Off by default, so the address space the client tests count on stays as it is.
+   */
+  private boolean diDevices = false;
+
   @Valid private Simulation simulation = new Simulation();
 
   /** Behaviour of the value simulation. */
@@ -226,6 +233,14 @@ public class DemoServerSettings {
 
   public void setUsers(Map<String, String> users) {
     this.users = users;
+  }
+
+  public boolean isDiDevices() {
+    return diDevices;
+  }
+
+  public void setDiDevices(boolean diDevices) {
+    this.diDevices = diDevices;
   }
 
   public List<String> getExtraNamespaces() {

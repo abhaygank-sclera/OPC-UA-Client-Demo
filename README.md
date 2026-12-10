@@ -20,7 +20,8 @@ opcua-demo/
 ├── demo-server/             OPC UA simulator (plain Spring Boot app, no web)
 ├── opcua-client/            the client: connection, discovery, subscription, REST/SSE, UI
 ├── docs/AUTO-DISCOVERY.md   how added/removed nodes are picked up at runtime
-├── docs/DEVICE-DETECTION.md what the standards say about devices, and a detection plan
+├── docs/HOW-IT-WORKS.md     the runtime logic: connection, discovery, NodeId changes, devices, filtering
+├── docs/DEVICE-DETECTION.md what the standards say about devices, and how the client detects them
 ├── docs/PROJECT-STRUCTURE.md what every folder and file is for
 ├── security/                runtime only, git-ignored: certificates, keystores, PKI folders
 ├── data/                    runtime only, git-ignored: discovery cache
@@ -97,9 +98,10 @@ every minute. API docs: http://localhost:8080/swagger-ui.html.
 **Devices: http://localhost:8080/devices.html** shows only the devices, without folders,
 configuration and server internals:
 
-* every device the client found (the nearest Object above discovered variables that is not a
-  folder, alarm or state machine; section 4), with its path, type and how many values and
-  properties it has;
+* every device the client found (by OPC UA device markers such as DI's DeviceSet, nameplate data
+  or a vendor type, otherwise the nearest Object above its variables that is not a folder;
+  section 4), with its path, type, the rule that found it ("found by", hover for why), the device
+  it is part of, and how many values and properties it has;
 * click a device to open it: the device object's **attributes**, its **properties** (e.g. the
   nameplate: Manufacturer, Model, SerialNumber) and a **live data** table of its variables with
   value, unit, quality and source time;
@@ -264,6 +266,7 @@ Certificates dialog cannot change the trust list, and the changing endpoints ans
 | Certificate | self-signed, generated on first start in `security/server/demo-server.pfx` |
 | Client trust | `demo.auto-trust-clients=true` trusts every client certificate (logged as a **DEMO MODE** warning, not for production) |
 | Namespace | `urn:demo:opcua:sensors` (ns=2; `demo.extra-namespaces` registers URIs before it, which moves it to ns=3, ... to test a namespace index change) |
+| DI devices | `demo.di-devices=true` adds devices modelled after the OPC UA Devices specification (DI), in its namespace: `DeviceSet` with `DemoPump` (a DeviceType subtype) and `DemoValve`, and `Utilities/Meter7` with a nameplate interface. Off by default, so the tests' address space stays as shown below |
 
 ```
 Objects
@@ -384,26 +387,46 @@ Design, threading, configuration and a step-by-step check are in
 
 ### Devices
 
-OPC UA has no general "device" flag (only the DI companion specification has a `DeviceType`,
-which neither the demo server nor Prosys' free edition uses), so `GET /api/devices` and the
-Devices page group the inventory by structure (`DeviceIndex`):
+OPC UA's core specification has no "device" flag, but companion specifications and common
+modelling give markers. `GET /api/devices` and the Devices page (`DeviceClassifier`,
+`DeviceIndex`) use them, strongest first, and show for each device the rule that found it
+(`detectedBy`) and what it found (`detectedReason`):
+
+| Rule | A device is an Object that … | On Prosys |
+|---|---|---|
+| `CONFIGURED` | matches `opcua.devices.paths` or `opcua.devices.types` (folders allowed) | – |
+| `DI_TYPE` | has DI ComponentType or a subtype as type (DeviceType, vendor device types) | – |
+| `ENTRY_POINT` | is a direct child of DI's `DeviceSet` or Machinery's `Machines`, or of an Object named so below Objects | Chiller-1, AirCompressor-1, MainMeter, Water Pump |
+| `NAMEPLATE_INTERFACE` | implements a DI or Machinery nameplate interface (HasInterface) | – |
+| `IDENTIFICATION` | has an `Identification` group holding properties | – |
+| `NAMEPLATE_PROPERTIES` | has properties with nameplate names (Manufacturer, SerialNumber, AssetId, …) | – |
+| `VENDOR_TYPE` | has a type from a vendor namespace and owns variables | MyDevice (`MyDeviceType`) |
+| `STRUCTURE` | is the nearest Object above variables that no device above claims, not a folder | Pump1 |
 
 1. A node below a Variable is metadata of that variable (EngineeringUnits, EURange, TrueState,
    Prosys' simulation settings) and belongs to no device.
-2. For every other Variable, discovery's parents are searched upwards over **all** of them, not
-   only the shortest path. **Folders** (FolderType and subtypes) and the DI groups
-   **ParameterSet** and **MethodSet** are passed through; the **nearest other Object is the
-   device**. SupplyTemp belongs to AHU1 although discovery met it below `Favorites` first; a
-   Prosys DI device owns `ParameterSet/CHWFlowRate`; Pump1 owns `Motor/RPM` through the Motor folder.
-3. **Alarms, conditions and state machines** (subtypes of BaseEventType and StateMachineType, from
-   the server's ObjectTypeTree) and paths in `opcua.devices.exclude-paths` (default:
-   `Objects/ServerControl`, Prosys' simulation controls) are never devices, and nothing inside them
-   belongs to one.
+2. For every other Variable, its parents are searched upwards over **all** of them, not only the
+   shortest path, up to the nearest device. **Folders** (FolderType and subtypes), the groups
+   **ParameterSet**, **MethodSet**, **SignalSet** and **Identification**, and plain Objects on the
+   way are parts of that device: a Prosys device owns `ParameterSet/CHWFlowRate`, Pump1 owns
+   `Motor/RPM` through the Motor folder, Water Pump would own `Parameter/Power` through a plain
+   `Parameter` object. SupplyTemp belongs to AHU1 although discovery met it below `Favorites` first.
+3. **Alarms, conditions and state machines** (subtypes of BaseEventType and StateMachineType) and
+   paths in `opcua.devices.exclude-paths` (default: `Objects/ServerControl`, Prosys' simulation
+   controls) are never devices, and nothing inside them belongs to one. Discovery already skips
+   them by type (`opcua.discovery.exclude-types`).
+4. A device inside another one is listed on its own, with `parentDevice` (shown as "part of …").
 
-A device's variables are split into **properties** (PropertyType or HasProperty, e.g. a nameplate)
-and **values**. Variables below folders only (Config/PollRate, Prosys' Simulation folder) belong to
-no device; the list counts them as `variablesOutsideDevices`, and they stay on the other pages.
-On the demo server the devices are AHU1, Zone3 and TT-101 (Device_1001 owns no variable itself).
+A device's members are split into **properties** (PropertyType or HasProperty; nameplate ones are
+marked), **values** and **methods** (listed, not called). Variables below folders only
+(Config/PollRate, Prosys' Simulation folder) belong to no device; the list counts them as
+`variablesOutsideDevices`, and they stay on the other pages. On the demo server the devices are
+AHU1, Zone3 and TT-101, all `STRUCTURE` (Device_1001 owns no variable itself); with
+`demo.di-devices=true` it also has DI devices for the other rules (section 3).
+
+`opcua.devices.detection: structure` (or `OPCUA_DEVICES_DETECTION=structure`) switches back to the
+structure rule alone, the grouping the client had before these rules; single rules can be switched
+off in `opcua.devices.rules`.
 
 The server's ObjectTypeTree is read once per session on a background thread, and a request waits
 for it at most 3 s (Milo reads it with one Browse per type, which takes minutes on a slow or
@@ -413,8 +436,9 @@ type name only (`...FolderType`, DI's `FunctionalGroupType`, `...EventType`, `..
 asks again every 5 s until the full rule applies. Value reads use the DataTypeTree the same way.
 
 What the OPC UA standards define for telling devices, their properties and their variables apart
-(core Part 3, DI's `DeviceSet`, Machinery's `Machines`, nameplate interfaces), a plan to detect
-devices that way, and its limits are in [docs/DEVICE-DETECTION.md](docs/DEVICE-DETECTION.md).
+(core Part 3, DI's `DeviceSet`, Machinery's `Machines`, nameplate interfaces), how the rules follow
+from them, and their limits are in [docs/DEVICE-DETECTION.md](docs/DEVICE-DETECTION.md); how
+detection fits into the rest of the client is in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 **Server restarts and changed NodeIds.**
 
@@ -471,13 +495,18 @@ opcua:
     fallback: { enabled: false, name-pattern: "(?i)temp|humid|co2|pressure|flow|level|pv|value" }
     include-all-variables: true    # monitor every readable variable (rule 4); false: rules 1-3 only
     exclude-paths: []              # browse-path globs to skip: * one segment, ** any depth, ? one char
+    exclude-types: ["i=2004", "i=23456", "i=2041", "i=2299"]  # Server, Aliases, events/alarms, state machines (+ subtypes); [] = off
     rescan-interval: 30s           # crawl again this often to follow added/removed nodes (0 = off)
     watch-model-changes: true      # also rescan right after a model change event from the server
     live-values-only: false        # true: keep only numeric/boolean variables whose value is updating
     live-value-window: 5s          # how long a newly found variable is watched for a change
   subscription: ...                # see below
   devices:
+    detection: standard            # standard: the rules of section 4; structure: nearest non-folder Object only
     exclude-paths: [Objects/ServerControl]  # Objects that are never devices, with everything below them
+    paths: []                      # rule CONFIGURED: device paths, folders allowed, e.g. ["Objects/Channel1/*"]
+    types: []                      # rule CONFIGURED: device types with subtypes, e.g. ["PumpType"]
+    rules: [CONFIGURED, DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE, IDENTIFICATION, NAMEPLATE_PROPERTIES, VENDOR_TYPE, STRUCTURE]
 ```
 
 All properties are validated at startup (`@Validated` records). An invalid combination, such as
@@ -931,10 +960,18 @@ the demo server).
     arrays and structures.
   * `NodeRegistryTest`: every NodeClass kept and counted, a node reached twice listed once, a
     replacement forgets removed nodes.
-  * `DeviceIndexTest`: the device rule: the nearest non-folder Object over all parents (a
+  * `DeviceIndexTest`: the structure rule: the nearest non-folder Object over all parents (a
     variable met below Favorites first still belongs to AHU1), ParameterSet and folders passed
     through, properties told apart, variables below folders only, alarms, state machines and
     excluded paths belong to no device, cycles end.
+  * `DeviceClassifierTest`: every standard rule (a Prosys-like DeviceSet matched by name, DI types
+    and the DI DeviceSet by NodeId, Machinery's Machines and its Identification AddIn, nameplate
+    interfaces, Identification groups, nameplate properties, vendor types, configured paths and
+    types), plain parts absorbed, sub-devices with their parent, rules switched off, methods, and
+    the demo layout giving the same devices as the structure rule.
+  * `TypeRefsTest`: types in settings by NodeId or name, with subtypes through the type tree and
+    without it; `DeviceSettingsBindingTest`: the defaults, `detection: structure` and an empty
+    `exclude-types`.
   * `DeviceServiceTest`: while the ObjectTypeTree is not read yet, folders (`...FolderType`,
     `FunctionalGroupType`), alarms and state machines are recognised by type name.
   * `TypeTreesTest`: a type tree is waited for at most the limit and read only once meanwhile, a
@@ -967,8 +1004,9 @@ the demo server).
     * REST with encoded NodeIds, health, metrics and rediscovery;
     * the node API: an inventory with several NodeClasses, the monitored filter, all attributes of
       a Variable and of an Object, forward and inverse references, 404 for an unknown node;
-    * the device API: devices AHU1, Zone3 and TT-101 only, SupplyTemp in AHU1 although met below
-      Favorites first, fresh values of monitored and unmonitored variables (Setpoint), 404 for a folder;
+    * the device API: devices AHU1, Zone3 and TT-101 only, all found by the structure rule,
+      SupplyTemp in AHU1 although met below Favorites first, fresh values of monitored and
+      unmonitored variables (Setpoint), 404 for a folder;
     * sensors added at runtime are discovered and monitored, both with a GeneralModelChangeEvent
       and silently (found by the periodic rescan), and disappear again when deleted;
     * a server stop and restart, followed by reconnect and a recreated subscription.
@@ -976,6 +1014,10 @@ the demo server).
     to ns=3 and gives one sensor a new identifier. The other sensors keep their NodeIds and
     values, the rescan after the reconnect replaces the renumbered one, and `serverStartTime`
     changes.
+  * `DeviceDetectionIT` (demo server with `demo.di-devices=true`): DemoPump found by `DI_TYPE`
+    once the type tree is read, DemoValve by `ENTRY_POINT`, Meter7 by `NAMEPLATE_INTERFACE`,
+    AHU1 still by `STRUCTURE`; the pump's nameplate property is marked and its
+    `ParameterSet/Speed` read.
   * `ConnectionSwitchIT` (two demo servers): through the REST API of the Connect dialog the client
     lists the endpoints of server B, switches from A to B with user name and password, monitors
     B's extra sensor, disconnects without reconnecting by itself, and returns to the configured A.

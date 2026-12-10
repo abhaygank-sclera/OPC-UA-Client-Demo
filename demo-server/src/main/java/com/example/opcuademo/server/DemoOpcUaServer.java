@@ -83,6 +83,8 @@ public final class DemoOpcUaServer {
   private final X509Certificate certificate;
   private final OpcUaServer server;
   private final SensorNamespace namespace;
+  /** The DI devices, when {@code demo.di-devices} is on; else null. */
+  private final DiNamespace diNamespace;
   private final List<EndpointConfig> endpoints;
 
   public DemoOpcUaServer(DemoServerSettings settings) throws Exception {
@@ -169,11 +171,16 @@ public final class DemoOpcUaServer {
       log.info("Namespace {} registered at ns={}, before the sensor namespace", uri, server.getNamespaceTable().add(uri));
     }
     namespace = new SensorNamespace(server, settings.getSimulation());
+    // Registered after the sensor namespace, so the sensor NodeIds keep their namespace index.
+    diNamespace = settings.isDiDevices() ? new DiNamespace(server) : null;
   }
 
   /** Binds the endpoints, starts the namespace (address space + simulation) and logs the endpoints. */
   public synchronized void start() throws Exception {
     namespace.startup();
+    if (diNamespace != null) {
+      diNamespace.startup();
+    }
     server.startup().get(30, TimeUnit.SECONDS);
     for (EndpointConfig e : endpoints) {
       log.info(
@@ -194,6 +201,9 @@ public final class DemoOpcUaServer {
   public synchronized void stop() {
     try {
       namespace.shutdown();
+      if (diNamespace != null) {
+        diNamespace.shutdown();
+      }
       server.shutdown().get(30, TimeUnit.SECONDS);
     } catch (Exception e) {
       log.warn("Error while stopping the OPC UA server: {}", e.getMessage(), e);

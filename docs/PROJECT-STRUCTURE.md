@@ -30,7 +30,7 @@ opcua-demo/
 ├── mvnw, mvnw.cmd, .mvn/   Maven Wrapper
 ├── opcua-client/           the client application
 ├── demo-server/            simulated OPC UA server (tests, Docker default)
-├── docs/                   design notes (this file, AUTO-DISCOVERY.md, DEVICE-DETECTION.md)
+├── docs/                   design notes (this file, HOW-IT-WORKS.md, AUTO-DISCOVERY.md, DEVICE-DETECTION.md)
 ├── tools/prosys/           adds sample DI devices to a Prosys Simulation Server project (not built)
 ├── README.md               quick start, architecture, configuration, API, troubleshooting
 ├── Dockerfile              multi-stage build of both images
@@ -47,7 +47,7 @@ opcua-demo/
 | `mvnw`, `mvnw.cmd`, `.mvn/` | The Maven Wrapper. It builds with a fixed Maven version, so Maven does not have to be installed. |
 | `opcua-client/` | The client application: connects to the server, discovers the sensors, subscribes to them, and serves the REST API, the SSE stream and the web pages (section 2). |
 | `demo-server/` | A small OPC UA server built with Milo that simulates sensors (section 3). The integration tests start it in-process. In Docker it is the default server unless `.env` points elsewhere. |
-| `docs/` | Design notes. [`AUTO-DISCOVERY.md`](AUTO-DISCOVERY.md) explains how added and removed nodes and live values are detected. [`DEVICE-DETECTION.md`](DEVICE-DETECTION.md) collects what the OPC UA standards define for telling devices, properties and variables apart, with a plan to use it. |
+| `docs/` | Design notes. [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md) explains the runtime logic end to end: connection, discovery, NodeId changes, device detection and which data is collected. [`AUTO-DISCOVERY.md`](AUTO-DISCOVERY.md) explains how added and removed nodes and live values are detected. [`DEVICE-DETECTION.md`](DEVICE-DETECTION.md) collects what the OPC UA standards define for telling devices, properties and variables apart, and how the client's device rules follow from it. |
 | `tools/prosys/` | A stand-alone Java file, run with `java ProsysDiGen.java`. It writes a DI-style DeviceSet (chiller, compressor, power meter) into a Prosys Simulation Server project, to test the client against a realistic plant. It is not part of the Maven build. See its [README](../tools/prosys/README.md). |
 | `README.md` | Quick start, architecture, configuration, REST API, troubleshooting, tests. |
 | `Dockerfile` | A multi-stage build. A Maven stage builds both jars, then a slim JRE image is made per application (targets `demo-server` and `opcua-client`). |
@@ -128,7 +128,8 @@ A typical start:
 
 | File | Purpose |
 |---|---|
-| `OpcUaClientProperties.java` | Every `opcua.*` setting (endpoint, security, identity, reconnect, discovery, subscription) as typed Java records. They are **validated at startup** (`@Validated`, `@AssertTrue`), so a wrong combination stops the application with a clear message. `toString()` masks passwords, so the configuration can be logged safely. |
+| `OpcUaClientProperties.java` | Every `opcua.*` setting (endpoint, security, identity, reconnect, discovery, subscription, devices) as typed Java records. They are **validated at startup** (`@Validated`, `@AssertTrue`), so a wrong combination stops the application with a clear message. `toString()` masks passwords, so the configuration can be logged safely. |
+| `DeviceDetection.java`, `DeviceRule.java` | The values of `opcua.devices.detection` (standard, structure) and `opcua.devices.rules` (the eight device rules, in the order they are tried). |
 | `OpenApiConfig.java` | The API description at `/v3/api-docs` and the Swagger UI at `/swagger-ui.html`. |
 
 ### `connection/`: reaching the server
@@ -154,8 +155,9 @@ A typical start:
 | File | Purpose |
 |---|---|
 | `SensorDiscoveryService.java` | **The coordinator.** It loads the cache, then runs discovery:<br>• at startup<br>• on `POST /api/discovery/run`<br>• every `rescan-interval`<br>• about 1 s after a model change event<br>• about 1 s after every reconnect (renumbered nodes after a server restart)<br>It applies the live-value filter, updates the registry, saves the cache and reports change-detection status. It runs on its own thread, `opcua-discovery`. |
-| `AddressSpaceCrawler.java` | One discovery run: a breadth-first crawl from the browse roots over all NodeClasses (with cycle detection, `max-depth` and `exclude-paths`) that records **every node** it reaches, then batched reads of the variables' attributes and of the EngineeringUnits and EURange properties, then the detection rules. |
-| `AddressSpaceBrowser.java` | A thin wrapper around the Browse and BrowseNext services. It follows continuation points, so large folders are read completely. Also browses all references of a node in both directions. |
+| `AddressSpaceCrawler.java` | One discovery run: a breadth-first crawl from the browse roots over all NodeClasses (with cycle detection, `max-depth`, `exclude-paths` and `exclude-types`) that records **every node** it reaches, then, for the device rules, the Interfaces (HasInterface) of Objects that own variables, then batched reads of the variables' attributes and of the EngineeringUnits and EURange properties, then the detection rules. |
+| `AddressSpaceBrowser.java` | A thin wrapper around the Browse and BrowseNext services. It follows continuation points, so large folders are read completely. Also browses all references of a node in both directions, and a node's Interfaces. |
+| `TypeRefs.java` | ObjectTypes named in settings (`exclude-types`, `devices.types`) by NodeId or BrowseName, matched with their subtypes through the server's ObjectTypeTree. |
 | `NodeRegistry.java` | **The node inventory**: every node of the last discovery run (any NodeClass) with path, parent, reference and TypeDefinition, and counts per NodeClass. Backs `GET /api/nodes`. Kept apart from `SensorRegistry`, so what is discovered never depends on what is monitored. |
 | `NodeAttributeReader.java` | Reads **all attributes** of any node in one Read, keeping those its NodeClass defines, and formats them (AccessLevel and WriteMask flags, ValueRank names, DataType names, DataTypeDefinition fields). Also reads a node's references and a fresh value. Type and reference names are resolved from a small cache, the DataTypeTree (if `TypeTrees` has it within 3 s), then the server. |
 | `TypeTrees.java` | The server's **ObjectType and DataType trees for web requests**. Milo reads a tree with one Browse per type and every caller waits; here it is read on a background thread, and a request waits at most 3 s, then falls back (type names, BrowseName reads). A failed read is retried after 30 s; a new session starts over. |
@@ -190,8 +192,9 @@ More detail on change detection and live values: [AUTO-DISCOVERY.md](AUTO-DISCOV
 
 | File | Purpose |
 |---|---|
-| `DeviceIndex.java` | **The device rule**, on the inventory alone: for every Variable that is not metadata of another variable, the nearest Object above it over all its parents, passing through folders and the DI groups ParameterSet and MethodSet. Alarms, conditions, state machines and excluded paths own no variables. Splits a device's variables into properties and values. |
-| `DeviceService.java` | Builds the index from `NodeRegistry` (again after each discovery run) and tells folders and alarms apart with the server's ObjectTypeTree (by type name while disconnected or while the tree is still being read); adds unit, range, access level and monitoring state from `SensorRegistry`, and fresh values from one batched Read. |
+| `DeviceClassifier.java` | **The device rules** (docs/DEVICE-DETECTION.md, rules 0 to 6), strongest first: configured paths and types, DI device types, children of DI `DeviceSet` or Machinery `Machines` (or an Object named so), nameplate interfaces, an Identification group, nameplate properties, vendor types. Records the rule and its finding for each device. |
+| `DeviceIndex.java` | **Which device each variable belongs to**, on the inventory alone. Standard mode: the nearest device of `DeviceClassifier` above it over all its parents, with folders, sub-groups and plain Objects on the way as its parts, and the structure rule as fallback; sub-devices get their parent. Structure mode: the nearest Object above it that is not a folder, ParameterSet or MethodSet (the rule used first). Metadata, alarms, conditions, state machines and excluded paths belong to no device. Splits members into properties (nameplate marked), values and methods. |
+| `DeviceService.java` | Builds the index from `NodeRegistry` in the mode of `opcua.devices.detection` (again after each discovery run) and tells folders, alarms and device types apart with the server's ObjectTypeTree (by type name while disconnected or while the tree is still being read); adds unit, range, access level and monitoring state from `SensorRegistry`, and fresh values from one batched Read. |
 | `DeviceNotFoundException.java` | No device has the requested NodeId (404). |
 
 ### `web/` and `api/`: what the browser talks to
@@ -250,7 +253,7 @@ the services so the API stays stable when the internals change.
 | `application-secure.yml` | Profile `secure`: Basic256Sha256 + SignAndEncrypt + username and password. |
 | `logback-spring.xml` | Console logging plus the in-memory appender for the UI's log panel. |
 | `static/index.html` | **The client workbench**, laid out like a desktop OPC UA client:<br>• menu bar, toolbar and status bar;<br>• Project panel and the lazy Address Space tree from Root (an icon per NodeClass);<br>• Data Access View: monitored items with value, DataType, both timestamps and StatusCode, live from SSE (sortable, filterable, resizable columns);<br>• Node Inventory (`/api/nodes`) and Server Diagnostics tabs;<br>• Attributes and References of the selected node;<br>• the Connect and Certificates dialogs, and the Certificate validation prompt when the client rejects a server certificate;<br>• the log window.<br>Light and dark theme; panel and column sizes are kept in `localStorage`. |
-| `static/devices.html` | The **Devices** page: only the devices (`/api/devices`), as a list with path, type and counts, filterable. Opening a device shows its object's attributes, its properties (nameplate) and a live data table: monitored values from SSE, the others read every 5 s; a variable opens to all its attributes. |
+| `static/devices.html` | The **Devices** page: only the devices (`/api/devices`), as a list with path, type, the rule that found each ("found by"), the device it is part of, and counts, filterable. Opening a device shows its object's attributes, its properties (nameplate marked), its methods and a live data table: monitored values from SSE, the others read every 5 s; a variable opens to all its attributes. |
 | `static/client.html` | The "Client view" page, with these panels:<br>• the session;<br>• the subscription, requested vs. revised;<br>• traffic and quality charts;<br>• monitored items with sparklines;<br>• a detail chart with Read-now;<br>• endpoints and namespaces;<br>• discovery and change detection;<br>• the client log. |
 
 Both pages are plain HTML and JavaScript served by Spring Boot, so there is no separate front-end
@@ -265,7 +268,9 @@ build. They load data from `/api/*` and stay current through the SSE stream `/ap
 | `discovery/BrowsePathPatternTest` | unit | The `exclude-paths` glob semantics. |
 | `discovery/SensorRegistryTest` | unit | The added / removed / changed diff, and no event for an unchanged rescan. |
 | `discovery/NodeRegistryTest` | unit | Every NodeClass kept and counted; a node reached twice listed once. |
-| `device/DeviceIndexTest` | unit | The device rule: nearest non-folder Object over all parents, ParameterSet and folders passed through, properties, alarms and excluded paths, cycles. |
+| `device/DeviceIndexTest` | unit | The structure rule: nearest non-folder Object over all parents, ParameterSet and folders passed through, properties, alarms and excluded paths, cycles. |
+| `device/DeviceClassifierTest` | unit | Every standard rule on synthetic address spaces (Prosys-like, DI, Machinery, gateway folders), absorbed parts, sub-devices, rules switched off, and the demo layout giving the same devices as the structure rule. |
+| `discovery/TypeRefsTest`, `config/DeviceSettingsBindingTest` | unit | Types in settings with and without the type tree; the defaults and the settings that bring the old behaviour back. |
 | `device/DeviceServiceTest` | unit | Folders, alarms and state machines by type name while the ObjectTypeTree is not read yet. |
 | `discovery/AddressSpaceCrawlerTest` | unit | A PropertyType variable counts as a property whichever reference reached it (never monitored). |
 | `discovery/NodeAttributeReaderTest` | unit | Attributes per NodeClass, bit-mask flags, ValueRank names, attribute DataTypes, compact value text. |
@@ -275,6 +280,7 @@ build. They load data from `/api/*` and stay current through the SSE stream `/ap
 | `subscription/DataValueMapperTest`, `subscription/RingBufferTest` | unit | Value and quality mapping, structures, undecodable structures, matrices; the bounded buffer. |
 | `it/AnonymousConnectionIT` | integration | Starts the demo server in-process and tests the whole client: discovery, values, bad quality, REST, the node API (inventory, attributes, references, 404), the device API, sensors added at runtime, server restart. |
 | `it/ServerRestartIT` | integration | A server restart that shifts the namespace index and renumbers a node: NodeIds still resolve, and the rescan after the reconnect picks up the new identifier (periodic rescans off). |
+| `it/DeviceDetectionIT` | integration | The demo server with `demo.di-devices`: devices found by DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE and STRUCTURE, nameplate property marked. |
 | `it/ConnectionSwitchIT` | integration | Two demo servers: the Connect dialog's API switches from A to B with a user name, disconnects, and returns to A; sensors follow the server, and the password is neither stored, returned nor logged. |
 | `connection/ServerTrustStoreTest`, `connection/CertificateServiceTest`, `model/CertificateInfoTest` | unit | The trust list with Milo's validator: quarantine, trust (also with a CA), remove trust, delete; thumbprint validation; certificate details. `connection/TestCertificates` builds self-signed and CA-issued test certificates. |
 | `it/SecureUsernameConnectionIT` | integration | Certificate trust through the REST API (connected before the next scheduled retry), the client certificate download, removing and restoring trust, invalid requests; the encrypted connection and username login; checks the password never appears. |
@@ -302,7 +308,8 @@ own:
 | File | Purpose |
 |---|---|
 | `DemoServerApplication.java` | Entry point (a plain Spring Boot application with no web server). |
-| `DemoServerSettings.java`, `resources/demo-server.yml` | Port, advertised host names, update and communication-error intervals. |
+| `DemoServerSettings.java`, `resources/demo-server.yml` | Port, advertised host names, update and communication-error intervals, extra namespaces, the optional DI devices. |
 | `DemoOpcUaServer.java` | The Milo server setup: endpoints (None and Basic256Sha256), the certificate, users, start and stop. |
 | `SensorNamespace.java` | The simulated address space: BACnet devices and a Plant boiler as sensors, Favorites with a reference cycle, and decoys (Setpoint, PollRate, SiteName). Also provides `addRuntimeSensor` and `removeRuntimeNodes`, with model change events, for the tests. |
+| `DiNamespace.java` | Optional (`demo.di-devices: true`): devices modelled after the OPC UA Devices specification in the DI namespace, with its official NodeIds: a DeviceSet with a DeviceType subtype instance and a plain child, and an Object with a nameplate interface. Off by default. |
 | `AutoTrustCertificateValidator.java` | Trusts every client certificate and logs a warning that this is not for production. |

@@ -58,7 +58,7 @@ refined: **every variable that has a sensor value, wherever it is, and nothing e
 | Notice that the address space changed | Two independent triggers:<br>(a) a **periodic rescan** every `rescan-interval` (30 s by default, 10 s in `.env`);<br>(b) an **event subscription to model change events** on the Server object. A `GeneralModelChangeEvent` triggers a rescan about 1 s later.<br>Added later: (c) a rescan about 1 s after every **reconnect**, for changes (or a server restart with renumbered nodes) while the client was away. |
 | Find variables regardless of path, name, type or DataType | Crawl from `i=85` (the Objects folder) and set **`include-all-variables: true`**, which adds a 4th detection rule, `ANY_VARIABLE`: every readable variable qualifies. |
 | …but only the ones with sensor values | **`live-values-only: true`** keeps a variable only if it is a numeric or boolean scalar **whose value is updating** (value, status or source timestamp changes). Static configuration and test data are dropped, wherever they are and whatever their type. |
-| Keep unwanted subtrees out, if needed | **`exclude-paths`**: browse-path globs such as `Objects/ComplianceNodes` or `**/Alarms`. Matching subtrees are not browsed at all. |
+| Keep unwanted subtrees out, if needed | **`exclude-paths`**: browse-path globs such as `Objects/ComplianceNodes` or `**/Alarms`. Matching subtrees are not browsed at all.<br>Added later: **`exclude-types`** skips server infrastructure by its type, subtypes included (by default ServerType, AliasNameCategoryType, BaseEventType and StateMachineType: events, alarms and state machines are not monitored). `[]` turns it off. |
 | Change only what changed | The registry computes a **diff** (added, removed, changed). If the diff is empty, nothing happens. Otherwise the subscription **creates and deletes only the affected MonitoredItems**, and re-creates any item whose filter must change, e.g. when a DataType goes from `null` to `Double`. |
 | Show it live | The SSE `sensors` event now carries `added`, `removed` and `changed`. The client view tags new rows with **new**, and the discovery panel shows the rescan schedule and the model change event status. |
 
@@ -302,6 +302,7 @@ opcua:
     browse-roots: ["i=85"]         # start of the crawl; i=85 = the whole Objects folder
     include-all-variables: true    # every readable variable is monitored (rule 4); false: rules 1-3 only
     exclude-paths: []              # browse-path globs to skip, e.g. ["Objects/ComplianceNodes", "**/Alarms"]
+    exclude-types: ["i=2004", "i=23456", "i=2041", "i=2299"]  # infrastructure types with subtypes; [] = off
     rescan-interval: 30s           # 0 = off; otherwise at least 1s
     watch-model-changes: true      # subscribe to model change events on the Server object
     live-values-only: false        # true: keep only numeric/boolean variables whose value is updating
@@ -315,6 +316,7 @@ As environment variables, e.g. in `.env` for Docker Compose:
 | `browse-roots` | `OPCUA_DISCOVERY_BROWSE_ROOTS` (comma-separated) |
 | `include-all-variables` | `OPCUA_DISCOVERY_INCLUDE_ALL_VARIABLES` |
 | `exclude-paths` | `OPCUA_DISCOVERY_EXCLUDE_PATHS` (comma-separated) |
+| `exclude-types` | `OPCUA_DISCOVERY_EXCLUDE_TYPES` (comma-separated; empty = off) |
 | `rescan-interval` | `OPCUA_DISCOVERY_RESCAN_INTERVAL` (`10s`, `1m`, `0`) |
 | `watch-model-changes` | `OPCUA_DISCOVERY_WATCH_MODEL_CHANGES` |
 | `live-values-only` | `OPCUA_DISCOVERY_LIVE_VALUES_ONLY` |
