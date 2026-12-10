@@ -203,6 +203,7 @@
 'use strict';
 const POLL_MS = 5000;            // fallback Read of the values that do not stream live
 const WATCH_DELAY_MS = 200;      // groups the open/close clicks into one watch request
+const REOPEN_MS = 10000;         // new live stream after the client refused one
 const LIST_MS = 30000;           // device list reload (discovery rescans every 30 s by default)
 const TYPES_RETRY_MS = 5000;     // list reload while the server's type definitions are still being read
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -887,7 +888,7 @@ async function sendWatch() {
     for (const c of S.cards.values()) { c.watched = watched.has(c.d.nodeId); refreshLive(c); }
   } catch (e) {
     S.watchKey = null;
-    if (e.status === 404 && S.es) { S.es.close(); connectStream(); } // the client forgot the stream: open a new one
+    if (e.status === 404 && S.es) { const old = S.es; old.close(); connectStream(); } // the client forgot the stream: open a new one
     else S.watchTimer = setTimeout(sendWatch, POLL_MS);
   }
 }
@@ -901,6 +902,12 @@ function connectStream() {
     S.session = null;
     renderStream();
     for (const c of S.cards.values()) refreshLive(c); // the fallback reads take over
+    // EventSource retries by itself after a network error, but gives up for good on an error answer
+    // (e.g. 503: too many pages): then try again later.
+    if (es.readyState === EventSource.CLOSED && S.es === es) {
+      clearTimeout(S.reopenTimer);
+      S.reopenTimer = setTimeout(() => { if (S.es === es) connectStream(); }, REOPEN_MS);
+    }
   };
   es.onerror = down;
   es.addEventListener('hello', (e) => {

@@ -6,7 +6,8 @@ per-sensor handlers (forwarding to other applications, and the Devices page's li
 what the code does, not how to set it up. For setup, usage, configuration and the REST API see the
 [README](../README.md). For change detection in detail (rescans, model change events, the
 live-value filter) see [AUTO-DISCOVERY.md](AUTO-DISCOVERY.md). For the OPC UA standards behind
-device detection see [DEVICE-DETECTION.md](DEVICE-DETECTION.md), and for a map of every file see
+device detection see [DEVICE-DETECTION.md](DEVICE-DETECTION.md), for the Devices page's live stream
+see [LIVE-STREAM.md](LIVE-STREAM.md), and for a map of every file see
 [PROJECT-STRUCTURE.md](PROJECT-STRUCTURE.md).
 
 Java files are named relative to `opcua-client/src/main/java/com/example/opcuademo/client/`.
@@ -745,7 +746,8 @@ than the buffer lasts. Readings are not written to disk on the client side.
 ### 7.4 The Devices page's live stream
 
 Every open Devices page is a handler of its own, registered at runtime
-(`device/DeviceLiveService.java`, `device/DeviceLiveSession.java`):
+(`device/DeviceLiveService.java`, `device/DeviceLiveSession.java`). This section is the summary;
+[LIVE-STREAM.md](LIVE-STREAM.md) has the details, examples of every message and the failure cases.
 
 ```mermaid
 sequenceDiagram
@@ -787,7 +789,8 @@ sequenceDiagram
 * A closed page is noticed at the next event sent to it (a reading, or the keep-alive every 15 s):
   the session is unregistered and its variables released. A server switch releases every
   session's variables; the pages send their devices again once connected.
-* Limits: 20 sessions (503 for more), 2000 variables per session. Properties are not watched:
+* Limits: 20 sessions (503 for more; the page tries again every 10 s), 2000 variables per
+  session (the rest are returned in `notMonitored` and read every 5 s). Properties are not watched:
   the page reads them when a device is opened and with **Read now**.
 
 ---

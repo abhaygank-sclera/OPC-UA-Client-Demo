@@ -145,13 +145,17 @@ public class DeviceLiveService implements SmartLifecycle {
     List<String> known = new ArrayList<>();
     List<String> unknown = new ArrayList<>();
     Map<String, NodeSummary> variables = new LinkedHashMap<>();
-    Map<String, String> deviceNames = new LinkedHashMap<>();
+    List<String> overLimit = new ArrayList<>();
     for (String deviceId : new LinkedHashSet<>(deviceIds)) {
       try {
         for (NodeSummary variable : devices.dataVariables(deviceId)) {
+          if (variables.containsKey(variable.nodeId())) {
+            continue;
+          }
           if (variables.size() < MAX_VARIABLES) {
-            variables.putIfAbsent(variable.nodeId(), variable);
-            deviceNames.putIfAbsent(variable.nodeId(), deviceId);
+            variables.put(variable.nodeId(), variable);
+          } else {
+            overLimit.add(variable.nodeId());
           }
         }
         known.add(deviceId);
@@ -161,6 +165,7 @@ public class DeviceLiveService implements SmartLifecycle {
     }
 
     Map<String, String> notMonitored = new LinkedHashMap<>();
+    overLimit.forEach(id -> notMonitored.put(id, "more than " + MAX_VARIABLES + " values on one page"));
     List<SensorDefinition> wanted = onDemandDefinitions(variables, notMonitored);
     synchronized (session) {
       // The route first, so the first notification of a new MonitoredItem already reaches the page.

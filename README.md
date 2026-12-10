@@ -22,6 +22,7 @@ opcua-demo/
 ├── docs/AUTO-DISCOVERY.md   how added/removed nodes are picked up at runtime
 ├── docs/HOW-IT-WORKS.md     the runtime logic: connection, discovery, NodeId changes, devices, filtering
 ├── docs/DEVICE-DETECTION.md what the standards say about devices, and how the client detects them
+├── docs/LIVE-STREAM.md      how the Devices page gets its values in real time
 ├── docs/PROJECT-STRUCTURE.md what every folder and file is for
 ├── security/                runtime only, git-ignored: certificates, keystores, PKI folders
 ├── data/                    runtime only, git-ignored: discovery cache, remembered connection
@@ -112,7 +113,8 @@ configuration and server internals:
   for text or other values, yellow or red when the quality is uncertain or bad;
 * while a device is open, all its values stream live: the page has its own per-sensor handler for
   the devices it shows, and values discovery did not choose are monitored on demand until it is
-  closed (section 12); only values the server will not let the client monitor are read every 5 s.
+  closed (section 12, [docs/LIVE-STREAM.md](docs/LIVE-STREAM.md)); only values the server will not
+  let the client monitor are read every 5 s.
   **Read now** reads at once; click a tile for all its attributes;
 * the filter also finds parts: their parents open on the way to them. The page follows the
   system's light or dark setting.
@@ -1186,7 +1188,10 @@ open page has a stream of its own:
 
 Properties (nameplate data) are read when a device is opened and with **Read now**; they are not
 monitored. While the stream is down, the page reads all values every 5 s. At most 20 pages and
-2000 variables per page.
+2000 variables per page (the rest are read every 5 s).
+
+The whole flow, with the messages, which values stream and which are read, the threads and what
+happens when something fails, is in **[docs/LIVE-STREAM.md](docs/LIVE-STREAM.md)**.
 
 ---
 
