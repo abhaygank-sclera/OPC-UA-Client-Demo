@@ -109,6 +109,9 @@ public class DeviceService {
   /** Fresh values of a device's properties and data variables, by NodeId. */
   public record DeviceValues(String nodeId, Instant readAt, Map<String, DataValueDto> values) {}
 
+  /** The device a variable belongs to; a part's variables belong to the part, not to its parent. */
+  public record DeviceRef(String nodeId, String displayName, String path) {}
+
   private record Cached(Instant discoveredAt, ObjectTypeTree tree, DeviceIndex index) {}
 
   private final NodeRegistry nodes;
@@ -198,6 +201,24 @@ public class DeviceService {
 
   private static List<String> variableIds(Device device) {
     return device.members().stream().filter(m -> m.kind() != Kind.METHOD).map(m -> m.node().nodeId()).toList();
+  }
+
+  /**
+   * The device of every property and data variable that belongs to one, by the variable's NodeId.
+   * Uses the cached device index; the first call after a discovery run builds it, which waits at
+   * most {@link TypeTrees#WAIT} for the server's ObjectTypeTree.
+   */
+  public Map<String, DeviceRef> devicesByVariable() {
+    Map<String, DeviceRef> map = new HashMap<>();
+    for (Device device : index().devices()) {
+      DeviceRef ref = new DeviceRef(device.node().nodeId(), device.node().displayName(), device.node().path());
+      for (Member member : device.members()) {
+        if (member.kind() != Kind.METHOD) {
+          map.putIfAbsent(member.node().nodeId(), ref);
+        }
+      }
+    }
+    return map;
   }
 
   // region index

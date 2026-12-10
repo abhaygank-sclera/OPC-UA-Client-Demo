@@ -18,13 +18,14 @@ that limits what is discovered.
 opcua-demo/
 ├── pom.xml                  parent (Java 21, Spring Boot 3.5, Milo 1.1.8)
 ├── demo-server/             OPC UA simulator (plain Spring Boot app, no web)
-├── opcua-client/            the client: connection, discovery, subscription, REST/SSE, UI
+├── opcua-client/            the client: connection, discovery, subscription, handlers, REST/SSE, UI
+├── data-app/                stores and shows the readings the client's handlers forward (H2, port 8090)
 ├── docs/AUTO-DISCOVERY.md   how added/removed nodes are picked up at runtime
 ├── docs/HOW-IT-WORKS.md     the runtime logic: connection, discovery, NodeId changes, devices, filtering
 ├── docs/DEVICE-DETECTION.md what the standards say about devices, and how the client detects them
 ├── docs/PROJECT-STRUCTURE.md what every folder and file is for
 ├── security/                runtime only, git-ignored: certificates, keystores, PKI folders
-├── data/                    runtime only, git-ignored: discovery cache
+├── data/                    runtime only, git-ignored: discovery cache, data app database (data/app)
 ├── Dockerfile, docker-compose.yml
 └── mvnw, mvnw.cmd           Maven wrapper
 ```
@@ -36,7 +37,7 @@ opcua-demo/
 Prerequisites: **JDK 21**. Maven is provided by the wrapper.
 
 ```bash
-./mvnw clean verify          # builds both modules, runs unit + integration tests (~1 min)
+./mvnw clean verify          # builds all three modules, runs unit + integration tests (~3 min)
                              # Windows: mvnw.cmd clean verify
 
 # terminal 1 - demo server on opc.tcp://0.0.0.0:4840/demo
@@ -44,6 +45,9 @@ java -jar demo-server/target/demo-server-1.0.0-SNAPSHOT-exec.jar
 
 # terminal 2 - client on http://localhost:8080 (None / anonymous)
 java -jar opcua-client/target/opcua-client-1.0.0-SNAPSHOT.jar --spring.profiles.active=local
+
+# optional, terminal 3 - data app on http://localhost:8090 (the client forwards to it with a handler, section 12)
+java -jar data-app/target/data-app-1.0.0-SNAPSHOT.jar
 ```
 
 Start both from the repository root: `./security` and `./data` are resolved against the working
@@ -115,7 +119,11 @@ configuration and server internals:
 * the filter also finds parts: their parents open on the way to them. The page follows the
   system's light or dark setting.
 
-**Docker** (client on port 8080, server on 4840):
+**Data app: http://localhost:8090** (a separate application, section 12) stores and shows the readings
+the client forwards with a **handler**: sensors grouped by device, live, with a history chart per
+sensor.
+
+**Docker** (client on port 8080, server on 4840, data app on 8090):
 
 ```bash
 docker compose up --build
@@ -123,7 +131,8 @@ CLIENT_PROFILE=secure docker compose up --build      # Basic256Sha256 + SignAndE
 ```
 
 `./security` and `./data` are mounted into the containers, so certificates and trust decisions
-survive restarts. In secure mode the first start fails until the server certificate is trusted.
+survive restarts. The client container forwards every sensor to the data app (handler
+`data-app`, section 12), whose database is kept in `./data/app`. In secure mode the first start fails until the server certificate is trusted.
 The web page asks you to trust it (**Certificate validation** prompt, or **Server → Certificates…**),
 and the running client connects at once (section 6). For a throw-away demo you can instead start
 with `OPCUA_TRUST_ALL_SERVER_CERTS=true`.
@@ -192,6 +201,8 @@ work:
 | `opcua-data` | DataValue → `SensorReading`, store, metrics, Spring event |
 | `opcua-subscription-watchdog` | stale check |
 | `sse-broadcast` | writes to SSE clients (bounded queue; a slow browser never slows the data path) |
+| `opcua-handlers` | matches sensors to handlers after each sensor change, and their devices every 30 s (section 12) |
+| `handler-<name>` | one per forwarding handler: batches its buffer and POSTs it, retries with backoff |
 
 ### Connection sequence
 
@@ -754,6 +765,7 @@ All JSON. NodeIds in paths must be **URL-encoded**
 | DELETE | `/api/certificates/trusted/{thumbprint}` | remove a server certificate from the trust list (it moves back to `rejected`; an open session stays) |
 | DELETE | `/api/certificates/rejected/{thumbprint}` | delete a rejected certificate (the next attempt to that server rejects it again) |
 | GET | `/api/stream` | SSE: `snapshot`, `reading`, `connection` (also after every failed connection attempt), `sensors` (only when the set changed: `added`, `removed`, `changed`, `trigger`), `log`, `keepalive` (every 15 s) |
+| GET | `/api/handlers` | the per-sensor handlers (section 12): target, header names, matched sensors, sent, dropped, buffered, failed attempts, last success and error |
 | GET | `/actuator/health`, `/actuator/metrics/...` | see section 9 |
 
 Errors use one format, with the OPC UA StatusCode when there is one:
@@ -1008,6 +1020,22 @@ the demo server).
     self-signed or CA-issued, and the thumbprint equal to Milo's.
   * `CertificateServiceTest`: thumbprints with colons, spaces or upper case are accepted, anything
     else is a 400.
+  * `HttpForwardHandlerTest` (against a JDK HttpServer): matching by path pattern or NodeId and
+    nothing when disabled; full batches at once and the rest after the flush interval, with the
+    headers; a failed batch retried in order and the latest values sent once the target is back;
+    a full buffer drops the oldest and the snapshot goes ahead of the queue; stop sends what is left.
+  * `HandlerDispatcherTest` (handlers given as Spring beans): each reading reaches only the handlers
+    its sensor matches, with its device; a sensor attached later gets its current value passed on;
+    without handlers nothing is routed.
+  * `HandlerSettingsTest`: no handler by default; a handler binds with its defaults and its header
+    names as written, header values masked in the log; a handler without paths or NodeIds, a
+    non-http URL and two handlers of the same name are rejected.
+  * data-app `ReadingRepositoryTest` (H2 in memory): history and latest value per sensor, numbers,
+    booleans and text, a reading sent twice stored once, a late older reading kept out of the
+    latest value, the newest within a limit, very long values kept as their length only, and
+    retention by age and by row count.
+  * data-app `ApiControllerTest` (MockMvc): a batch stored and shown with its history and stats,
+    401 without or with a wrong API key, 413 for too many readings, 400 without a NodeId.
 * **Integration tests** (Failsafe, `*IT`). They start the demo server in-process on a free port
   with a short communication-error cycle (3 s of every 8 s). They set
   `include-all-variables=false`, so the detection rules and their negatives stay under test:
@@ -1038,6 +1066,8 @@ the demo server).
     B's extra sensor, disconnects without reconnecting by itself, and returns to the configured A.
     Invalid requests are rejected with 400, and the password appears neither in the remembered
     file, nor in the API, nor in the log.
+  * `HandlerIT`: a handler for `**/AHU1/**` pointed at a local HTTP receiver gets SupplyTemp with
+    its device AHU1 and only AHU1's sensors, and `/api/handlers` shows them sent and none dropped.
   * `SecureUsernameConnectionIT` (Basic256Sha256/SignAndEncrypt/username): the server certificate
     is rejected first and reported in `/api/connection` and `/api/certificates`; the test trusts
     it with `POST /api/certificates/trust`, and the client connects before the next scheduled
@@ -1047,7 +1077,135 @@ the demo server).
 
 ---
 
-## 12. Simplifications, assumptions and Milo API notes
+## 12. Per-sensor handlers and the data app
+
+A **handler** attaches your own logic to particular sensors. The handler this client brings,
+`forward`, sends the readings of its sensors to another application: batches of JSON, POSTed to a
+URL. The **data app** (module `data-app`, port 8090) is such an application: it stores what it
+receives and shows it live. Data flows one way: nothing is written back to the OPC UA server.
+
+```mermaid
+flowchart LR
+  SUB["SensorSubscriptionService<br/>(opcua-data thread)"] -- SensorReadingEvent --> D["HandlerDispatcher<br/>sensor → handlers"]
+  D -- "offer (never blocks)" --> Q[("bounded queue<br/>per handler")]
+  Q --> S["sender thread<br/>handler-&lt;name&gt;"]
+  S -- "POST /api/readings<br/>batches of JSON" --> APP["data-app :8090<br/>H2 database + live page"]
+```
+
+### Configuring a handler
+
+In `application.yml` (or `.env`; a change needs a client restart). No handler is configured by
+default; `docker-compose.yml` configures one, `data-app`, that forwards every sensor to the
+data-app container.
+
+```yaml
+opcua:
+  handlers:
+    - name: boiler-1                       # unique; shown in /api/handlers and sent with each batch
+      enabled: true
+      paths: ["Objects/Boilers/Boiler #1/**"]   # browse-path globs (as exclude-paths): a whole device
+      node-ids: []                         # and/or sensor NodeIds, exactly as /api/sensors shows them
+      forward:
+        url: http://localhost:8090/api/readings
+        headers: { "[X-Api-Key]": change-me }   # optional; the brackets keep the dashes in the name
+        batch-size: 200                    # readings per request at most
+        flush-interval-ms: 1000            # or what arrived within this time
+        buffer-capacity: 10000             # readings waiting while the target is down; then the oldest are dropped
+        timeout-ms: 5000                   # connect and request timeout
+        max-backoff-ms: 30000              # retry delay: 1 s, 2 s, 4 s … up to this
+```
+
+As environment variables: `OPCUA_HANDLERS_0_NAME=boiler-1`, `OPCUA_HANDLERS_0_PATHS_0=Objects/Boilers/**`,
+`OPCUA_HANDLERS_0_FORWARD_URL=...`, `OPCUA_HANDLERS_0_FORWARD_HEADERS_X-API-KEY=...` (header names
+are case-insensitive). A sensor matches a handler when one of its paths matches a pattern or its
+NodeId is listed; a sensor can feed several handlers. The client checks the settings at start:
+unique names, at least one path or NodeId, valid patterns, an absolute http(s) URL.
+
+**What is sent** (one request):
+
+```json
+{"handler": "boiler-1", "source": "SensorDemoClient", "sentAt": "2026-12-10T10:34:23.27Z",
+ "readings": [{"server": "opc.tcp://host:4840/demo", "nodeId": "nsu=...;i=1244",
+   "path": "Objects/Boilers/Boiler #1/PipeX001/FTX001/Output", "paths": ["..."], "displayName": "Output",
+   "device": {"nodeId": "nsu=...;i=1241", "displayName": "FTX001", "path": "Objects/Boilers/Boiler #1/PipeX001/FTX001"},
+   "value": 0.334, "dataType": "Double", "unit": null, "quality": "GOOD",
+   "statusCode": {"name": "Good", "hex": "0x00000000"},
+   "sourceTimestamp": "...", "serverTimestamp": "...", "receivedAt": "..."}]}
+```
+
+`device` is the device the sensor belongs to (section 4), or null. Any 2xx answer counts as
+delivered.
+
+**Delivery.** Readings are delivered at most once and in order; none are lost as long as the target
+is reachable and the buffer is not full:
+
+* a failed request (no answer, or not 2xx) is retried with the same batch after 1 s, 2 s, 4 s …
+  up to `max-backoff-ms`; meanwhile new readings wait in the buffer;
+* when the buffer is full, the oldest readings are dropped and counted (`dropped`, and a warning
+  every 1,000);
+* after a failure, the first successful request is followed at once by the **latest reading of every
+  matched sensor**, sent ahead of the buffer, so values that never change still reach an
+  application that was restarted;
+* a sensor that is attached to a handler later (a new sensor, or after a rescan) has its current
+  value passed on at once;
+* on shutdown the buffer is flushed for at most 2 s.
+
+**Status:** `GET /api/handlers` lists each handler with its target (without user info and query),
+header names (not values), matched sensors, `sent`, `batches`, `dropped`, `buffered`,
+`failedAttempts`, `failing`, last success, last failure and last error. Metrics:
+`opcua.handler.sent`, `opcua.handler.dropped`, `opcua.handler.buffered` (tag `handler`).
+
+**Your own handler:** any Spring bean that implements `SensorHandler` (`name`, `matches`, `offer`,
+`status`, optional `start`/`stop`) is attached the same way. `offer` runs on the `opcua-data`
+thread and must never block: hand the reading to your own queue or thread.
+
+### The data app
+
+```bash
+java -jar data-app/target/data-app-1.0.0-SNAPSHOT.jar      # http://localhost:8090, database in ./data/app
+java -jar opcua-client/target/opcua-client-1.0.0-SNAPSHOT.jar --spring.profiles.active=local \
+  "--opcua.handlers[0].name=data-app" "--opcua.handlers[0].paths[0]=**" \
+  "--opcua.handlers[0].forward.url=http://localhost:8090/api/readings"
+```
+
+**http://localhost:8090** lists the sensors grouped by device, with value, unit, quality and age,
+updating live (values that change flash). The filter searches names, paths, devices and NodeIds.
+Click a sensor for its history: a line chart for numbers (a step line for true/false) over the
+last 15 min, 1 h, 6 h or 24 h, with a crosshair and the value under the pointer (arrow keys step
+through the readings), and the readings as a table; other values are listed only. The page follows
+the system's light or dark setting.
+
+Storage: an **H2** file database (`./data/app/readings.mv.db`), plain JDBC. Table `sensor` keeps
+each sensor's metadata, device and latest value; table `reading` the history. A reading sent twice
+is stored once; a reading older than a sensor's latest (a backlog sent after the snapshot) goes
+into the history but does not replace the latest value.
+
+| Setting (`dataapp.*`, env `DATAAPP_*`) | Default | |
+|---|---|---|
+| `database-url` | `jdbc:h2:file:./data/app/readings` | `jdbc:h2:mem:x` keeps nothing |
+| `api-key` | *(none)* | when set, `POST /api/readings` needs header `X-Api-Key` with this value, otherwise 401 |
+| `retention-hours` | 24 | older readings are deleted every 5 minutes |
+| `max-rows` | 5,000,000 | beyond this, the oldest readings are deleted too |
+| `max-batch` | 5000 | readings per request at most (413 otherwise) |
+| `max-history-value-chars` | 16384 | longer values (big arrays, structures) keep only their length in the history; the latest value is always kept in full |
+
+API of the data app:
+
+| Method | Path | |
+|---|---|---|
+| POST | `/api/readings` | a batch as above; returns `received`, `stored`, `duplicates`. 400 for a reading without `nodeId`, 401, 413 |
+| GET | `/api/sensors` | every sensor with its device, latest value, quality, timestamp and number of readings |
+| GET | `/api/history?server=&nodeId=&minutes=60&limit=2000` | the readings of one sensor in the last `minutes`, the newest `limit`, oldest first (`truncated` when there were more) |
+| GET | `/api/stats` | sensors, readings, oldest and newest, database size, retention, and per handler: batches, readings, last batch |
+| GET | `/api/stream` | SSE: `sensors` (the updated sensor rows after each stored batch) |
+
+The data app has no login (only the optional API key on ingest): on a shared network keep port
+8090 private or put a proxy in front.
+
+---
+
+## 13. Simplifications, assumptions and Milo API notes
+
 
 **Simplifications**
 * One subscription for all sensors, and the readings history is in memory only (lost on restart).

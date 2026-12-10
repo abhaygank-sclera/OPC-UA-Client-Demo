@@ -1,7 +1,8 @@
 # How the client works
 
 This document explains the runtime logic of the client (`opcua-client`): how it connects, discovers
-the address space, copes with changed NodeIds, and decides which data it collects. It describes
+the address space, copes with changed NodeIds, decides which data it collects, and forwards it to
+other applications. It describes
 what the code does, not how to set it up. For setup, usage, configuration and the REST API see the
 [README](../README.md). For change detection in detail (rescans, model change events, the
 live-value filter) see [AUTO-DISCOVERY.md](AUTO-DISCOVERY.md). For the OPC UA standards behind
@@ -17,7 +18,8 @@ Settings are `opcua.*` keys; the defaults quoted are those of `application.yml`.
 * [4. NodeId change handling](#4-nodeid-change-handling)
 * [5. Which data is collected and how it is filtered](#5-which-data-is-collected-and-how-it-is-filtered)
 * [6. Device detection and device data](#6-device-detection-and-device-data)
-* [7. Where to look in the code](#7-where-to-look-in-the-code)
+* [7. Per-sensor handlers](#7-per-sensor-handlers)
+* [8. Where to look in the code](#8-where-to-look-in-the-code)
 
 ---
 
@@ -651,7 +653,105 @@ No code change is needed:
 
 ---
 
-## 7. Where to look in the code
+## 7. Per-sensor handlers
+
+A handler is logic attached to particular sensors. The configured ones forward readings to another
+application over HTTP (`opcua.handlers`, README section 12); the data app in this repository is
+such an application. With no handler configured, none of this runs.
+
+### 7.1 The pieces
+
+| Piece | File | Job |
+|---|---|---|
+| `SensorHandler` | `handler/SensorHandler.java` | the interface: `name`, `matches(SensorDefinition)`, `offer(ForwardedReading)` (must never block), `status`, `start`, `stop` |
+| `HttpForwardHandler` | `handler/HttpForwardHandler.java` | one per entry of `opcua.handlers`: buffer, batches, POST, retries |
+| `HandlerDispatcher` | `handler/HandlerDispatcher.java` | starts the handlers, keeps the map sensor → handlers, hands each reading to its handlers |
+| `ForwardedReading` | `handler/ForwardedReading.java` | what is sent: the reading plus server, paths, unit and device |
+| Status | `api/HandlerController.java`, `handler/HandlerStatus.java` | `GET /api/handlers`, gauges `opcua.handler.*` |
+
+Handlers come from two places: the settings (one `HttpForwardHandler` each) and any Spring bean
+that implements `SensorHandler`.
+
+### 7.2 Which sensors a handler gets
+
+```mermaid
+sequenceDiagram
+  participant REG as SensorRegistry
+  participant D as HandlerDispatcher (opcua-handlers thread)
+  participant DEV as DeviceService
+  participant H as handler
+  REG->>D: SensorsChangedEvent (after each discovery that changed the list)
+  D->>D: for every sensor: the handlers whose matches() is true
+  D->>DEV: devicesByVariable() (every 30 s as well)
+  D->>D: publish the new map sensor → handlers (immutable)
+  D->>H: offer(latest reading) for sensors that are new to it
+```
+
+* `matches` of a forwarding handler: one of the sensor's paths matches one of `paths` (the glob
+  syntax of `exclude-paths`, `discovery/BrowsePathPattern.java`), or its NodeId is in `node-ids`.
+  A sensor reachable on several paths matches if any of them does.
+* The map is rebuilt on its own thread, so discovery and the data thread never wait for it. It is
+  replaced as a whole; readings in between use the old one.
+* The device of each sensor comes from `DeviceService.devicesByVariable()` (section 6.4). It is
+  asked again every 30 s, because the grouping can change once the server's type trees are read.
+* A sensor that is new to a handler (new sensor, or a handler that matches it after a rescan) has
+  its latest reading from `ReadingStore` passed on at once, so the handler does not wait for the
+  next change of a value that rarely changes.
+
+### 7.3 From reading to the other application
+
+```mermaid
+flowchart LR
+  N["notification<br/>(opcua-data thread)"] --> E["SensorReadingEvent"]
+  E --> D["HandlerDispatcher.onReading<br/>map lookup"]
+  D -- "offer: queue.offer,<br/>drop the oldest if full" --> Q[("buffer<br/>buffer-capacity")]
+  Q --> S["sender thread handler-&lt;name&gt;<br/>batch-size or flush-interval-ms"]
+  S -- "POST JSON" --> T["target, e.g. data-app"]
+  T -- "2xx" --> S
+  T -- "error / no answer" --> R["same batch again after<br/>1 s, 2 s, 4 s … max-backoff-ms"]
+  R --> S
+```
+
+* `onReading` runs on the `opcua-data` thread (section 5.5). It looks up the sensor's handlers and
+  calls `offer`, which only puts the reading into the handler's bounded queue. A slow or unreachable
+  target never slows down the subscription.
+* The sender thread waits up to `flush-interval-ms` for a first reading, then fills the batch until
+  `batch-size` or the end of the interval, and POSTs it. All waits are cut into 200 ms slices, so a
+  stop is noticed quickly.
+* A failed request keeps its batch and retries it with growing back-off; nothing behind it is sent
+  first, so the order stays. Meanwhile new readings queue up; a full queue drops its oldest reading
+  (counted in `dropped`).
+* The first success after a failure is followed at once by the **snapshot**: the latest reading of
+  every matched sensor, sent in batches ahead of the queue (so a full queue cannot drop it). A
+  target that was restarted gets the values that never change; the backlog that follows may be
+  older than the snapshot, which the data app files into the history without replacing a newer
+  latest value.
+* `stop` sends what is left for at most 2 s. The dispatcher's `SmartLifecycle` phase is below the
+  subscription service's: it starts before the first reading and stops after the last one.
+
+Delivery is therefore at most once, in order, with a bounded loss when the target is down longer
+than the buffer lasts. Readings are not written to disk on the client side.
+
+### 7.4 The data app
+
+`data-app` is a separate Spring Boot application (`com.example.opcuademo.dataapp`):
+
+* `ApiController` takes `POST /api/readings` (optional `X-Api-Key`, compared in constant time; at
+  most `max-batch` readings), and serves `/api/sensors`, `/api/history`, `/api/stats` and the SSE
+  stream.
+* `ReadingRepository` stores a batch in one transaction in H2 (plain JDBC, `JdbcConnectionPool`):
+  a row per reading in `reading`, and the sensor's metadata, device and latest value in `sensor`.
+  It keeps each sensor's latest timestamp, value and quality in memory to skip a reading sent twice
+  and to keep an older reading out of the latest value. Values longer than
+  `max-history-value-chars` keep only their length in the history.
+* `IngestService` counts batches per handler and, every 5 minutes, deletes readings older than
+  `retention-hours` and the oldest beyond `max-rows`.
+* `LiveStream` sends the updated sensor rows to open pages after each batch (`sensors` event).
+* `static/index.html` groups the sensors by device and draws the history of the selected one.
+
+---
+
+## 8. Where to look in the code
 
 | If you want to change … | Look at |
 |---|---|
@@ -677,3 +777,6 @@ No code change is needed:
 | Type checks for the device rules, the device API | `DeviceService.kinds`, `DeviceService.details` |
 | Infrastructure skipped by type; type names in settings | `discovery.exclude-types`, `discovery/TypeRefs.java` |
 | Interfaces read during discovery | `AddressSpaceCrawler.readInterfaces`, `AddressSpaceBrowser.interfacesOf` |
+| Which sensors a handler gets, routing, the device per sensor | `handler/HandlerDispatcher.java` (`rebuild`, `onReading`); settings `handlers` |
+| Batching, retries, buffer, snapshot | `handler/HttpForwardHandler.java` (`run`, `fill`, `send`, `sendSnapshot`) |
+| What the data app stores and keeps | `data-app/.../ReadingRepository.java`, `IngestService.java`; settings `dataapp.*` |

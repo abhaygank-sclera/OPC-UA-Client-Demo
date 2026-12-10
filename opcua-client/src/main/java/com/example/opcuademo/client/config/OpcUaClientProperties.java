@@ -9,8 +9,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import java.net.URI;
 import java.time.Duration;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import com.example.opcuademo.client.discovery.BrowsePathPattern;
 import com.example.opcuademo.client.discovery.TypeRefs;
 import java.util.regex.PatternSyntaxException;
@@ -51,7 +56,18 @@ public record OpcUaClientProperties(
     @Valid @NotNull @DefaultValue Discovery discovery,
     @Valid @NotNull @DefaultValue Subscription subscription,
     @Valid @NotNull @DefaultValue Devices devices,
+    List<@Valid @NotNull Handler> handlers,
     @DefaultValue("true") boolean releaseSharedResourcesOnShutdown) {
+
+  public OpcUaClientProperties {
+    handlers = handlers == null ? List.of() : List.copyOf(handlers);
+  }
+
+  @AssertTrue(message = "handlers must have unique names")
+  public boolean isHandlerNamesUnique() {
+    Set<String> names = new HashSet<>();
+    return handlers == null || handlers.stream().allMatch(h -> h.name() == null || names.add(h.name()));
+  }
 
   @AssertTrue(message = "security-mode must be None exactly when security-policy is None (and never Invalid)")
   public boolean isSecurityConsistent() {
@@ -66,10 +82,10 @@ public record OpcUaClientProperties(
 
   @Override
   public String toString() {
-    return "OpcUaClientProperties[endpointUrl=%s, securityPolicy=%s, securityMode=%s, applicationName=%s, applicationUri=%s, securityDir=%s, keystorePassword=****, trustAllServerCerts=%s, rewriteEndpointUrl=%s, identity=%s, allowEndpointChange=%s, allowTrustListChange=%s, connectionFile=%s, requestTimeoutMs=%d, sessionTimeoutMs=%d, reconnect=%s, discovery=%s, subscription=%s, devices=%s]"
+    return "OpcUaClientProperties[endpointUrl=%s, securityPolicy=%s, securityMode=%s, applicationName=%s, applicationUri=%s, securityDir=%s, keystorePassword=****, trustAllServerCerts=%s, rewriteEndpointUrl=%s, identity=%s, allowEndpointChange=%s, allowTrustListChange=%s, connectionFile=%s, requestTimeoutMs=%d, sessionTimeoutMs=%d, reconnect=%s, discovery=%s, subscription=%s, devices=%s, handlers=%s]"
         .formatted(endpointUrl, securityPolicy, securityMode, applicationName, applicationUri, securityDir,
             trustAllServerCerts, rewriteEndpointUrl, identity, allowEndpointChange, allowTrustListChange, connectionFile, requestTimeoutMs,
-            sessionTimeoutMs, reconnect, discovery, subscription, devices);
+            sessionTimeoutMs, reconnect, discovery, subscription, devices, handlers);
   }
 
   public enum IdentityType {
@@ -276,6 +292,85 @@ public record OpcUaClientProperties(
       } catch (IllegalArgumentException e) {
         return false;
       }
+    }
+  }
+
+  /**
+   * A per-sensor handler: the readings of the sensors it matches are forwarded to another
+   * application over HTTP (docs/HOW-IT-WORKS.md, section 7).
+   *
+   * @param name unique name; sent with every batch and shown by {@code GET /api/handlers}
+   * @param enabled false keeps the handler configured but sends nothing
+   * @param paths browse-path globs of the sensors, e.g. {@code Objects/Boilers/Boiler #1/**}
+   * @param nodeIds sensor NodeIds, written as {@code /api/sensors} shows them
+   */
+  public record Handler(
+      @NotBlank String name,
+      @DefaultValue("true") boolean enabled,
+      List<@NotBlank String> paths,
+      List<@NotBlank String> nodeIds,
+      @Valid @NotNull Forward forward) {
+
+    public Handler {
+      paths = paths == null ? List.of() : List.copyOf(paths);
+      nodeIds = nodeIds == null ? List.of() : List.copyOf(nodeIds);
+    }
+
+    @AssertTrue(message = "a handler needs at least one entry in paths or node-ids")
+    public boolean isMatchingSomething() {
+      return !paths.isEmpty() || !nodeIds.isEmpty();
+    }
+
+    @AssertTrue(message = "handler paths contain an invalid pattern")
+    public boolean isPathsValid() {
+      try {
+        paths.forEach(BrowsePathPattern::compile);
+        return true;
+      } catch (IllegalArgumentException e) {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Where a handler sends its readings: batches of JSON, POSTed to {@code url}.
+   *
+   * @param headers sent with every request, e.g. an API key; their values are never logged
+   * @param batchSize at most this many readings per request
+   * @param flushIntervalMs a smaller batch is sent after this long
+   * @param bufferCapacity readings kept while the target is slow or down; beyond it the oldest are
+   *     dropped (and counted)
+   * @param maxBackoffMs longest wait between two attempts after failures (starting at 1 s, doubling)
+   */
+  public record Forward(
+      @NotBlank String url,
+      Map<String, String> headers,
+      @Min(1) @Max(10000) @DefaultValue("200") int batchSize,
+      @Min(50) @DefaultValue("1000") long flushIntervalMs,
+      @Min(10) @DefaultValue("10000") int bufferCapacity,
+      @Min(100) @DefaultValue("5000") long timeoutMs,
+      @Min(1000) @DefaultValue("30000") long maxBackoffMs) {
+
+    public Forward {
+      headers = headers == null ? Map.of() : Map.copyOf(headers);
+    }
+
+    @AssertTrue(message = "forward.url must be an absolute http:// or https:// URL")
+    public boolean isUrlValid() {
+      try {
+        URI uri = URI.create(url);
+        return ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) && uri.getHost() != null;
+      } catch (IllegalArgumentException | NullPointerException e) {
+        return false;
+      }
+    }
+
+    @Override
+    public String toString() {
+      Map<String, String> masked = new LinkedHashMap<>();
+      headers.keySet().forEach(k -> masked.put(k, "****"));
+      return "Forward[url=%s, headers=%s, batchSize=%d, flushIntervalMs=%d, bufferCapacity=%d, timeoutMs=%d, maxBackoffMs=%d]"
+          .formatted(url, masked, batchSize, flushIntervalMs, bufferCapacity, timeoutMs, maxBackoffMs);
     }
   }
 }

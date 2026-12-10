@@ -105,6 +105,22 @@ opcua:
     # The rules that may find devices; leave one out to switch it off. Always tried in this order.
     rules: [CONFIGURED, DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE, IDENTIFICATION, NAMEPLATE_PROPERTIES, VENDOR_TYPE, STRUCTURE]
 
+  # Per-sensor handlers: the readings of the sensors a handler matches (browse-path globs and/or
+  # NodeIds as /api/sensors shows them) are POSTed as JSON batches to another application, e.g. the
+  # data app (data-app module, port 8090). None by default; GET /api/handlers shows what they sent.
+  handlers: []
+  #  - name: data-app
+  #    paths: ["**"]                              # every sensor; e.g. "Objects/Boilers/Boiler #1/**" for one device
+  #    node-ids: []                               # e.g. ["nsu=http://test.org/UA/Data/;i=10227"]
+  #    forward:
+  #      url: http://localhost:8090/api/readings
+  #      headers: { "[X-Api-Key]": change-me }    # brackets keep the header name as written
+  #      batch-size: 200                          # readings per request at most
+  #      flush-interval-ms: 1000                  # a smaller batch is sent after this long
+  #      buffer-capacity: 10000                   # kept while the target is down; then the oldest are dropped
+  #      timeout-ms: 5000
+  #      max-backoff-ms: 30000                    # retries after 1 s, 2 s, 4 s … up to this
+
 management:
   endpoints:
     web:

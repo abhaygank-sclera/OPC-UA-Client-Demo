@@ -66,4 +66,9 @@ public class OpcUaMetrics {
   public void gauge(String name, String description, Supplier<Number> supplier) {
     Gauge.builder(name, supplier).description(description).register(registry);
   }
+
+  /** A gauge with one tag, e.g. one per handler. */
+  public void gauge(String name, String description, String tagKey, String tagValue, Supplier<Number> supplier) {
+    Gauge.builder(name, supplier).description(description).tag(tagKey, tagValue).register(registry);
+  }
 }
