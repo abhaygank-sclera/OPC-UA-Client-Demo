@@ -42,12 +42,14 @@ public record OpcUaClientProperties(
     @DefaultValue("true") boolean rewriteEndpointUrl,
     @Valid @NotNull @DefaultValue Identity identity,
     @DefaultValue("true") boolean allowEndpointChange,
+    @DefaultValue("true") boolean allowTrustListChange,
     @NotNull @DefaultValue("./data/connection.json") String connectionFile,
     @Min(1000) @DefaultValue("10000") long requestTimeoutMs,
     @Min(10000) @DefaultValue("120000") long sessionTimeoutMs,
     @Valid @NotNull @DefaultValue Reconnect reconnect,
     @Valid @NotNull @DefaultValue Discovery discovery,
     @Valid @NotNull @DefaultValue Subscription subscription,
+    @Valid @NotNull @DefaultValue Devices devices,
     @DefaultValue("true") boolean releaseSharedResourcesOnShutdown) {
 
   @AssertTrue(message = "security-mode must be None exactly when security-policy is None (and never Invalid)")
@@ -63,10 +65,10 @@ public record OpcUaClientProperties(
 
   @Override
   public String toString() {
-    return "OpcUaClientProperties[endpointUrl=%s, securityPolicy=%s, securityMode=%s, applicationName=%s, applicationUri=%s, securityDir=%s, keystorePassword=****, trustAllServerCerts=%s, rewriteEndpointUrl=%s, identity=%s, allowEndpointChange=%s, connectionFile=%s, requestTimeoutMs=%d, sessionTimeoutMs=%d, reconnect=%s, discovery=%s, subscription=%s]"
+    return "OpcUaClientProperties[endpointUrl=%s, securityPolicy=%s, securityMode=%s, applicationName=%s, applicationUri=%s, securityDir=%s, keystorePassword=****, trustAllServerCerts=%s, rewriteEndpointUrl=%s, identity=%s, allowEndpointChange=%s, allowTrustListChange=%s, connectionFile=%s, requestTimeoutMs=%d, sessionTimeoutMs=%d, reconnect=%s, discovery=%s, subscription=%s, devices=%s]"
         .formatted(endpointUrl, securityPolicy, securityMode, applicationName, applicationUri, securityDir,
-            trustAllServerCerts, rewriteEndpointUrl, identity, allowEndpointChange, connectionFile, requestTimeoutMs,
-            sessionTimeoutMs, reconnect, discovery, subscription);
+            trustAllServerCerts, rewriteEndpointUrl, identity, allowEndpointChange, allowTrustListChange, connectionFile, requestTimeoutMs,
+            sessionTimeoutMs, reconnect, discovery, subscription, devices);
   }
 
   public enum IdentityType {
@@ -201,6 +203,32 @@ public record OpcUaClientProperties(
     @AssertTrue(message = "subscription.deadband-value must be between 0 and 100 for deadband-type Percent")
     public boolean isPercentDeadbandValid() {
       return deadbandType != DeadbandType.Percent || deadbandValue <= 100.0;
+    }
+  }
+
+  /**
+   * The Devices page and {@code /api/devices}: which discovered Objects count as devices. A device
+   * is the nearest Object above a variable that is not a folder (FolderType or a subtype), not a DI
+   * ParameterSet or MethodSet, not an event, condition or state machine, and not excluded here.
+   *
+   * @param excludePaths browse-path patterns of Objects that are never devices, together with
+   *     everything below them, e.g. {@code Objects/ServerControl} (Prosys' simulation controls);
+   *     see {@link BrowsePathPattern}
+   */
+  public record Devices(List<@NotBlank String> excludePaths) {
+
+    public Devices {
+      excludePaths = excludePaths == null ? List.of() : List.copyOf(excludePaths);
+    }
+
+    @AssertTrue(message = "devices.exclude-paths contains an invalid pattern")
+    public boolean isExcludePathsValid() {
+      try {
+        excludePaths.forEach(BrowsePathPattern::compile);
+        return true;
+      } catch (IllegalArgumentException e) {
+        return false;
+      }
     }
   }
 }

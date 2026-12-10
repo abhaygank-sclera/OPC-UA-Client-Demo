@@ -30,7 +30,7 @@ opcua-demo/
 ├── mvnw, mvnw.cmd, .mvn/   Maven Wrapper
 ├── opcua-client/           the client application
 ├── demo-server/            simulated OPC UA server (tests, Docker default)
-├── docs/                   design notes (this file, AUTO-DISCOVERY.md)
+├── docs/                   design notes (this file, AUTO-DISCOVERY.md, DEVICE-DETECTION.md)
 ├── tools/prosys/           adds sample DI devices to a Prosys Simulation Server project (not built)
 ├── README.md               quick start, architecture, configuration, API, troubleshooting
 ├── Dockerfile              multi-stage build of both images
@@ -47,7 +47,7 @@ opcua-demo/
 | `mvnw`, `mvnw.cmd`, `.mvn/` | The Maven Wrapper. It builds with a fixed Maven version, so Maven does not have to be installed. |
 | `opcua-client/` | The client application: connects to the server, discovers the sensors, subscribes to them, and serves the REST API, the SSE stream and the web pages (section 2). |
 | `demo-server/` | A small OPC UA server built with Milo that simulates sensors (section 3). The integration tests start it in-process. In Docker it is the default server unless `.env` points elsewhere. |
-| `docs/` | Design notes. [`AUTO-DISCOVERY.md`](AUTO-DISCOVERY.md) explains how added and removed nodes and live values are detected. |
+| `docs/` | Design notes. [`AUTO-DISCOVERY.md`](AUTO-DISCOVERY.md) explains how added and removed nodes and live values are detected. [`DEVICE-DETECTION.md`](DEVICE-DETECTION.md) collects what the OPC UA standards define for telling devices, properties and variables apart, with a plan to use it. |
 | `tools/prosys/` | A stand-alone Java file, run with `java ProsysDiGen.java`. It writes a DI-style DeviceSet (chiller, compressor, power meter) into a Prosys Simulation Server project, to test the client against a realistic plant. It is not part of the Maven build. See its [README](../tools/prosys/README.md). |
 | `README.md` | Quick start, architecture, configuration, REST API, troubleshooting, tests. |
 | `Dockerfile` | A multi-stage build. A Maven stage builds both jars, then a slim JRE image is made per application (targets `demo-server` and `opcua-client`). |
@@ -73,6 +73,7 @@ opcua-client/
     │   ├── connection/    endpoints, security, session, reconnect
     │   ├── discovery/     find every node, read attributes and references, pick what to monitor
     │   ├── subscription/  receive values (Subscription + MonitoredItems)
+    │   ├── device/        group the variables under the devices that own them
     │   ├── web/           push to browsers (SSE)
     │   ├── api/           REST endpoints
     │   ├── model/         the JSON shapes of the API
@@ -104,7 +105,9 @@ flowchart LR
   NODES --> API
   DIS --> API
   ATTR["NodeAttributeReader<br/>(Read, Browse on demand)"] --> API
-  WEB -- "SSE /api/stream" --> UI["index.html / client.html"]
+  NODES --> DEV["device<br/>DeviceService"]
+  DEV --> API
+  WEB -- "SSE /api/stream" --> UI["index.html / client.html / devices.html"]
   API -- "JSON /api/*" --> UI
 ```
 
@@ -137,10 +140,13 @@ A typical start:
 | `ConnectionTargetStore.java` | Remembers the server chosen in the Connect dialog in `data/connection.json`, **without the password**, so the client returns to it after a restart. |
 | `ConnectionTargetChangedEvent.java`, `EndpointChangeNotAllowedException.java` | The client was pointed at another server or settings (listeners drop the old subscription and sensors); changing it is turned off (`allow-endpoint-change=false`, HTTP 403). |
 | `EndpointSelector.java` | Picks the endpoint that matches the configured SecurityPolicy, MessageSecurityMode and identity token type. If none matches, it lists everything the server offers. |
-| `ClientSecurity.java` | The client side of PKI: the application instance certificate (created on first start), the keystore, and the trust list used to validate server certificates (`security/client/pki`). |
+| `ClientSecurity.java` | The client side of PKI: the application instance certificate (created on first start), the keystore, and the validator for server certificates. It remembers the server certificate rejected at the last attempt (with reason, hint and whether trusting would help) until a session is up, the server changes or the certificate is trusted, and logs who trusted what. |
+| `ServerTrustStore.java` | The trust list for server certificates in `security/client/pki` (`trusted`, `issuer`, `rejected`), wrapping Milo's trust list manager and quarantine: list, trust (a CA-issued certificate together with its CA), remove trust, delete. Certificates are found by SHA-1 thumbprint. |
+| `CertificateService.java` | What the Certificates dialog and `/api/certificates` use: the overview, the client certificate as DER, and trust / remove trust / delete with thumbprint validation and `allow-trust-list-change`. After trusting it asks the connection manager to retry at once. |
+| `CertificateNotFoundException.java`, `CertificateChangeNotAllowedException.java`, `CertificatesUnavailableException.java` | Unknown thumbprint (404), trust list changes turned off (403), PKI not loaded (503). |
 | `NodeIdMapper.java` | Converts NodeIds to and from text. It always stores the **namespace URI** (`nsu=...`) rather than the index (`ns=3`), because the index can change when the server restarts. |
-| `ConnectionFailureHints.java` | Turns raw OPC UA errors into a short explanation and a hint for the log, e.g. "server certificate not trusted: move it from rejected to trusted". |
-| `ConnectionStateChangedEvent.java`, `OpcUaSessionActivatedEvent.java` | Events that other packages listen to: the state changed; a session became active (first time or after a reconnect). |
+| `ConnectionFailureHints.java` | Turns raw OPC UA errors into a short explanation and a hint for the log and the web page, e.g. "server certificate not trusted: trust it in Server > Certificates..." or, for a server certificate issued for another ApplicationUri, why trusting does not help. |
+| `ConnectionStateChangedEvent.java`, `ConnectionInfoChangedEvent.java`, `OpcUaSessionActivatedEvent.java` | Events that other packages listen to: the state changed; a connection attempt failed without a state change (new error, retry time or rejected server certificate); a session became active (first time or after a reconnect). |
 | `NotConnectedException.java`, `NoMatchingEndpointException.java`, `OpcUaServiceException.java` | Specific errors, so callers and the API can report precisely what failed, with the OPC UA StatusCode. |
 
 ### `discovery/`: finding the nodes and choosing what to monitor
@@ -151,7 +157,8 @@ A typical start:
 | `AddressSpaceCrawler.java` | One discovery run: a breadth-first crawl from the browse roots over all NodeClasses (with cycle detection, `max-depth` and `exclude-paths`) that records **every node** it reaches, then batched reads of the variables' attributes and of the EngineeringUnits and EURange properties, then the detection rules. |
 | `AddressSpaceBrowser.java` | A thin wrapper around the Browse and BrowseNext services. It follows continuation points, so large folders are read completely. Also browses all references of a node in both directions. |
 | `NodeRegistry.java` | **The node inventory**: every node of the last discovery run (any NodeClass) with path, parent, reference and TypeDefinition, and counts per NodeClass. Backs `GET /api/nodes`. Kept apart from `SensorRegistry`, so what is discovered never depends on what is monitored. |
-| `NodeAttributeReader.java` | Reads **all attributes** of any node in one Read, keeping those its NodeClass defines, and formats them (AccessLevel and WriteMask flags, ValueRank names, DataType names, DataTypeDefinition fields). Also reads a node's references and a fresh value. Type and reference names are resolved from a small cache, then the server. |
+| `NodeAttributeReader.java` | Reads **all attributes** of any node in one Read, keeping those its NodeClass defines, and formats them (AccessLevel and WriteMask flags, ValueRank names, DataType names, DataTypeDefinition fields). Also reads a node's references and a fresh value. Type and reference names are resolved from a small cache, the DataTypeTree (if `TypeTrees` has it within 3 s), then the server. |
+| `TypeTrees.java` | The server's **ObjectType and DataType trees for web requests**. Milo reads a tree with one Browse per type and every caller waits; here it is read on a background thread, and a request waits at most 3 s, then falls back (type names, BrowseName reads). A failed read is retried after 30 s; a new session starts over. |
 | `NodeNotFoundException.java` | The server does not know the node (`Bad_NodeIdUnknown`); the API answers 404. |
 | `SensorDetector.java` | Decides whether a variable is monitored and records why. The rules are type definition, engineering properties, an optional name pattern, and include-all (on by default). |
 | `LiveValueFilter.java` | With `live-values-only`, keeps only variables whose value is a number or boolean, single or a 1-D array, **and is changing**. This separates sensor values from static configuration and test data. |
@@ -179,20 +186,30 @@ More detail on change detection and live values: [AUTO-DISCOVERY.md](AUTO-DISCOV
 | `RingBuffer.java` | A fixed-size buffer that overwrites its oldest entry, so memory stays bounded however long the client runs. |
 | `SensorReadingEvent.java` | "A new value arrived". It is published on the client's own `opcua-data` thread, never on a Milo thread. |
 
+### `device/`: devices and their variables
+
+| File | Purpose |
+|---|---|
+| `DeviceIndex.java` | **The device rule**, on the inventory alone: for every Variable that is not metadata of another variable, the nearest Object above it over all its parents, passing through folders and the DI groups ParameterSet and MethodSet. Alarms, conditions, state machines and excluded paths own no variables. Splits a device's variables into properties and values. |
+| `DeviceService.java` | Builds the index from `NodeRegistry` (again after each discovery run) and tells folders and alarms apart with the server's ObjectTypeTree (by type name while disconnected or while the tree is still being read); adds unit, range, access level and monitoring state from `SensorRegistry`, and fresh values from one batched Read. |
+| `DeviceNotFoundException.java` | No device has the requested NodeId (404). |
+
 ### `web/` and `api/`: what the browser talks to
 
 | File | Purpose |
 |---|---|
-| `web/SseBroadcaster.java` | Pushes events to every open browser tab via **Server-Sent Events**: `snapshot`, `reading`, `connection`, `sensors`, `log` and `keepalive`. Each client has a bounded queue, so a slow browser never slows down data collection. |
+| `web/SseBroadcaster.java` | Pushes events to every open browser tab via **Server-Sent Events**: `snapshot`, `reading`, `connection` (also after a failed connection attempt), `sensors`, `log` and `keepalive`. Each client has a bounded queue, so a slow browser never slows down data collection. |
 | `web/WebServerConfig.java` | Lets URL-encoded NodeIds, which contain `/` and `;`, pass through Tomcat in `/api/sensors/{nodeId}` and `/api/nodes/{nodeId}`. |
 | `api/NodeController.java` | `GET /api/nodes` (the inventory, filtered by NodeClass, text and monitored), `/{nodeId}` (all attributes), `/{nodeId}/references` and `/{nodeId}/value`. Works for any node. |
+| `api/DeviceController.java` | `GET /api/devices` (every device with counts), `/{nodeId}` (attributes, properties and values of one device, read fresh) and `/{nodeId}/values` (one batched Read). |
 | `api/SensorController.java` | `GET /api/sensors`, `/{nodeId}`, `/{nodeId}/value` (a fresh Read from the server) and `/{nodeId}/history`, for the monitored variables. |
 | `api/DiscoveryController.java` | `GET /api/discovery` (last run, sensor source, change detection) and `POST /api/discovery/run`. |
 | `api/ConnectionController.java` | `GET /api/connection` (target, session, security, NamespaceArray, subscription), `GET /api/endpoints` (also of another server, `?url=`), and the Connect dialog's `POST /api/connection/connect`, `/disconnect` and `/reset`. |
+| `api/CertificateController.java` | The Certificates dialog's API: `GET /api/certificates`, `GET /api/certificates/client` (DER download), `POST /api/certificates/trust` (JSON body only, so other web sites cannot send it without a CORS preflight), `DELETE /api/certificates/trusted/{thumbprint}` and `/rejected/{thumbprint}`. |
 | `api/BrowseController.java` | `GET /api/browse?nodeId=...`: one level of the address space. |
 | `api/StreamController.java` | `GET /api/stream`: opens the SSE connection. |
 | `api/ClientLogController.java` | `GET /api/client-log`: the client's recent log lines. |
-| `api/ApiExceptionHandler.java`, `api/ApiError.java`, `api/SensorNotFoundException.java` | One error format for every endpoint, including the OPC UA StatusCode when there is one. Unknown sensors and nodes give 404. |
+| `api/ApiExceptionHandler.java`, `api/ApiError.java`, `api/SensorNotFoundException.java` | One error format for every endpoint, including the OPC UA StatusCode when there is one. Unknown sensors, nodes and devices give 404. |
 
 ### `model/`: the data shapes
 
@@ -208,7 +225,8 @@ the services so the API stays stable when the internals change.
 | `NodeSummary` | One node of the inventory: NodeId, BrowseName, DisplayName, NodeClass, shortest browse path, parent, the reference that led to it and its TypeDefinition. |
 | `NodeDetails`, `AttributeInfo` | `/api/nodes/{nodeId}`: every attribute of the node with its id, DataType, raw value, display text and StatusCode when it is not Good, plus the value, the inventory entry and the monitoring state. |
 | `ReferenceInfo` | One reference of a node: type (name and id), direction, target NodeId, names, NodeClass and TypeDefinition. |
-| `ConnectionInfo`, `SubscriptionInfo`, `EndpointInfo` | `/api/connection` and `/api/endpoints`, including the monitored-items limit and how many variables are beyond it. They never contain passwords. |
+| `ConnectionInfo`, `SubscriptionInfo`, `EndpointInfo` | `/api/connection` and `/api/endpoints`, including the monitored-items limit and how many variables are beyond it, and the rejected server certificate. They never contain passwords. |
+| `CertificateInfo`, `ServerCertificateRejection`, `CertificateOverview` | A certificate as OPC UA tools show it (SHA-1 thumbprint, names, validity, Application URI, host names, key); a server certificate this client rejected (reason, hint, `canTrust`); `/api/certificates`. `CertificateInfo` also computes thumbprints. |
 | `DiscoverySummary` | Statistics of one discovery run, including the number of nodes found per NodeClass. |
 | `DataValueDto` | The result of a fresh Read (`/value`). |
 | `BrowseEntry` | One row of the address-space browser. |
@@ -231,7 +249,8 @@ the services so the API stays stable when the internals change.
 | `application-local.yml` | Profile `local`: no security, anonymous, DEBUG logging. This is the Docker default. |
 | `application-secure.yml` | Profile `secure`: Basic256Sha256 + SignAndEncrypt + username and password. |
 | `logback-spring.xml` | Console logging plus the in-memory appender for the UI's log panel. |
-| `static/index.html` | **The client workbench**, laid out like a desktop OPC UA client:<br>• menu bar, toolbar and status bar;<br>• Project panel and the lazy Address Space tree from Root (an icon per NodeClass);<br>• Data Access View: monitored items with value, DataType, both timestamps and StatusCode, live from SSE (sortable, filterable, resizable columns);<br>• Node Inventory (`/api/nodes`) and Server Diagnostics tabs;<br>• Attributes and References of the selected node;<br>• the log window.<br>Light and dark theme; panel and column sizes are kept in `localStorage`. |
+| `static/index.html` | **The client workbench**, laid out like a desktop OPC UA client:<br>• menu bar, toolbar and status bar;<br>• Project panel and the lazy Address Space tree from Root (an icon per NodeClass);<br>• Data Access View: monitored items with value, DataType, both timestamps and StatusCode, live from SSE (sortable, filterable, resizable columns);<br>• Node Inventory (`/api/nodes`) and Server Diagnostics tabs;<br>• Attributes and References of the selected node;<br>• the Connect and Certificates dialogs, and the Certificate validation prompt when the client rejects a server certificate;<br>• the log window.<br>Light and dark theme; panel and column sizes are kept in `localStorage`. |
+| `static/devices.html` | The **Devices** page: only the devices (`/api/devices`), as a list with path, type and counts, filterable. Opening a device shows its object's attributes, its properties (nameplate) and a live data table: monitored values from SSE, the others read every 5 s; a variable opens to all its attributes. |
 | `static/client.html` | The "Client view" page, with these panels:<br>• the session;<br>• the subscription, requested vs. revised;<br>• traffic and quality charts;<br>• monitored items with sparklines;<br>• a detail chart with Read-now;<br>• endpoints and namespaces;<br>• discovery and change detection;<br>• the client log. |
 
 Both pages are plain HTML and JavaScript served by Spring Boot, so there is no separate front-end
@@ -246,14 +265,19 @@ build. They load data from `/api/*` and stay current through the SSE stream `/ap
 | `discovery/BrowsePathPatternTest` | unit | The `exclude-paths` glob semantics. |
 | `discovery/SensorRegistryTest` | unit | The added / removed / changed diff, and no event for an unchanged rescan. |
 | `discovery/NodeRegistryTest` | unit | Every NodeClass kept and counted; a node reached twice listed once. |
+| `device/DeviceIndexTest` | unit | The device rule: nearest non-folder Object over all parents, ParameterSet and folders passed through, properties, alarms and excluded paths, cycles. |
+| `device/DeviceServiceTest` | unit | Folders, alarms and state machines by type name while the ObjectTypeTree is not read yet. |
+| `discovery/AddressSpaceCrawlerTest` | unit | A PropertyType variable counts as a property whichever reference reached it (never monitored). |
 | `discovery/NodeAttributeReaderTest` | unit | Attributes per NodeClass, bit-mask flags, ValueRank names, attribute DataTypes, compact value text. |
+| `discovery/TypeTreesTest` | unit | A type tree is waited for at most the limit, read once meanwhile, retried after a failure only after 30 s, read again for a new client. |
 | `connection/NodeIdMapperTest` | unit | NodeId text round trips and namespace changes. |
 | `connection/ConnectionTargetTest` | unit | Parsing and validation of what the Connect dialog sends, the masked password, same-server comparison, and the remembered file without password. |
 | `subscription/DataValueMapperTest`, `subscription/RingBufferTest` | unit | Value and quality mapping, structures, undecodable structures, matrices; the bounded buffer. |
-| `it/AnonymousConnectionIT` | integration | Starts the demo server in-process and tests the whole client: discovery, values, bad quality, REST, the node API (inventory, attributes, references, 404), sensors added at runtime, server restart. |
+| `it/AnonymousConnectionIT` | integration | Starts the demo server in-process and tests the whole client: discovery, values, bad quality, REST, the node API (inventory, attributes, references, 404), the device API, sensors added at runtime, server restart. |
 | `it/ServerRestartIT` | integration | A server restart that shifts the namespace index and renumbers a node: NodeIds still resolve, and the rescan after the reconnect picks up the new identifier (periodic rescans off). |
 | `it/ConnectionSwitchIT` | integration | Two demo servers: the Connect dialog's API switches from A to B with a user name, disconnects, and returns to A; sensors follow the server, and the password is neither stored, returned nor logged. |
-| `it/SecureUsernameConnectionIT` | integration | Certificate trust, the encrypted connection and username login; checks the password never appears. |
+| `connection/ServerTrustStoreTest`, `connection/CertificateServiceTest`, `model/CertificateInfoTest` | unit | The trust list with Milo's validator: quarantine, trust (also with a CA), remove trust, delete; thumbprint validation; certificate details. `connection/TestCertificates` builds self-signed and CA-issued test certificates. |
+| `it/SecureUsernameConnectionIT` | integration | Certificate trust through the REST API (connected before the next scheduled retry), the client certificate download, removing and restoring trust, invalid requests; the encrypted connection and username login; checks the password never appears. |
 | `it/DemoServerFixture` | helper | Starts and stops the demo server on a free port with its own temporary folders. |
 
 Unit tests run with `./mvnw test`. `./mvnw verify` also runs the `*IT` integration tests.

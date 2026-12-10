@@ -20,6 +20,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -273,6 +274,48 @@ class AnonymousConnectionIT {
     assertThat(get("/api/nodes/" + encode(TT101) + "/value", HttpStatus.OK).get("value").isNumber()).isTrue();
     get("/api/nodes/" + encode(NS + "Does/Not/Exist"), HttpStatus.NOT_FOUND);
     get("/api/nodes/" + encode(NS + "Does/Not/Exist") + "/references", HttpStatus.NOT_FOUND);
+  }
+
+  @Test
+  @Order(7)
+  void deviceApiGroupsVariablesUnderTheirNearestObjectWithFreshValues() {
+    String ahu1 = NS + "BACnet/Device_1001/AHU1";
+    // The ObjectTypeTree is read in the background; the list says when the full rule applies.
+    await("devices grouped with the server's ObjectTypeTree").atMost(Duration.ofSeconds(15))
+        .until(() -> get("/api/devices", HttpStatus.OK).get("typeTreeLoaded").asBoolean());
+    JsonNode list = get("/api/devices", HttpStatus.OK);
+    // Device_1001 owns no variable itself, folders (Plant/..., Config, Favorites) are never devices.
+    assertThat(list.get("devices").findValuesAsText("nodeId"))
+        .containsExactlyInAnyOrder(ahu1, NS + "BACnet/Device_1002/Zone3", NS + "Plant/Line2/Boiler/Sensors/TT-101");
+    assertThat(list.get("variablesOutsideDevices").asInt()).isGreaterThanOrEqualTo(2); // Config/PollRate, SiteName
+
+    // SupplyTemp is met below Favorites first, but belongs to AHU1; Setpoint is a device value that is not monitored.
+    JsonNode device = get("/api/devices/" + encode("ns=2;s=BACnet/Device_1001/AHU1"), HttpStatus.OK);
+    assertThat(device.get("device").get("nodeId").asText()).isEqualTo(ahu1);
+    List<String> names = new ArrayList<>();
+    JsonNode supply = null;
+    for (JsonNode v : device.get("values")) {
+      names.add(v.get("name").asText());
+      if (SUPPLY_TEMP.equals(v.get("nodeId").asText())) {
+        supply = v;
+      }
+    }
+    assertThat(names).containsExactlyInAnyOrder("SupplyTemp", "ReturnTemp", "FanStatus", "Setpoint");
+    assertThat(device.get("properties")).isEmpty();
+    assertThat(device.get("device").get("monitored").asInt()).isEqualTo(3);
+    assertThat(supply).isNotNull();
+    assertThat(supply.get("monitored").asBoolean()).isTrue();
+    assertThat(supply.get("unit").asText()).isEqualTo("°C");
+    assertThat(supply.get("value").get("value").isNumber()).isTrue();
+    assertThat(device.get("readError").isNull()).isTrue();
+    assertThat(attribute(device, "BrowseName").toString()).contains("AHU1");
+
+    JsonNode values = get("/api/devices/" + encode(ahu1) + "/values", HttpStatus.OK);
+    assertThat(values.get("values").get(SUPPLY_TEMP).get("quality").asText()).isEqualTo("GOOD");
+    assertThat(values.get("values").get(NS + "BACnet/Device_1001/AHU1/Setpoint").get("value").isNumber()).isTrue();
+
+    get("/api/devices/" + encode(NS + "Config"), HttpStatus.NOT_FOUND);
+    get("/api/devices/" + encode(SUPPLY_TEMP) + "/values", HttpStatus.NOT_FOUND);
   }
 
   @Test

@@ -1,5 +1,7 @@
 package com.example.opcuademo.client.model;
 
+import java.util.List;
+
 /**
  * One node found by discovery, of any NodeClass: Objects and folders, Variables (including
  * properties), Methods, Views. Discovery records every node it reaches below the browse roots,
@@ -11,8 +13,12 @@ package com.example.opcuademo.client.model;
  * @param nodeClass Object, Variable, Method, View, ObjectType, VariableType, ReferenceType or DataType
  * @param path the first (shortest) browse path from a browse root
  * @param parentNodeId the node whose reference led here
+ * @param parentNodeIds every node with a hierarchical reference to this one, in the order discovery
+ *     met them (the first is {@code parentNodeId}); more than one when the node is reachable on
+ *     several paths, e.g. a variable of a device that a Favorites folder also organizes
  * @param referenceType the reference from the parent, e.g. Organizes, HasComponent, HasProperty
  * @param typeDefinition the TypeDefinition of an Object or Variable, e.g. FolderType (null otherwise)
+ * @param typeDefinitionId the TypeDefinition as expanded NodeId (null when there is none)
  */
 public record NodeSummary(
     String nodeId,
@@ -21,5 +27,14 @@ public record NodeSummary(
     String nodeClass,
     String path,
     String parentNodeId,
+    List<String> parentNodeIds,
     String referenceType,
-    String typeDefinition) {}
+    String typeDefinition,
+    String typeDefinitionId) {
+
+  public NodeSummary {
+    parentNodeIds = parentNodeIds == null || parentNodeIds.isEmpty()
+        ? (parentNodeId == null ? List.of() : List.of(parentNodeId))
+        : List.copyOf(parentNodeIds);
+  }
+}

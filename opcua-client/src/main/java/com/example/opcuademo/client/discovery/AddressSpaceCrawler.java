@@ -88,10 +88,13 @@ final class AddressSpaceCrawler {
 
   private record QueueEntry(NodeId nodeId, String key, String path, int depth, Candidate candidate) {}
 
-  /** A node of any class seen during the crawl; names of its types are resolved after the crawl. */
+  /**
+   * A node of any class seen during the crawl; names of its types are resolved after the crawl.
+   * {@code parentKeys} collects every parent that references it (the first is {@code parentKey}).
+   */
   private record NodeEntry(
       String key, String browseName, String displayName, NodeClass nodeClass, String path, String parentKey,
-      NodeId referenceType, NodeId typeDefinition) {}
+      Set<String> parentKeys, NodeId referenceType, NodeId typeDefinition) {}
 
   /** A Variable seen during the crawl. */
   private static final class Candidate {
@@ -226,11 +229,17 @@ final class AddressSpaceCrawler {
       return;
     }
     record(key, reference, parent, path);
+    NodeId typeDefinition = reference.getTypeDefinition() == null
+        ? null
+        : reference.getTypeDefinition().toNodeId(namespaceTable).orElse(null);
+    // A property can also be reached by another reference: DI's Identification folder Organizes the
+    // nameplate properties (Manufacturer, SerialNumber, ...) of its device. It is still metadata:
+    // listed in the inventory, but neither browsed further nor monitored.
+    if (isPropertyVariable(reference.getNodeClass(), typeDefinition)) {
+      return;
+    }
     Candidate candidate = null;
     if (reference.getNodeClass() == NodeClass.Variable) {
-      NodeId typeDefinition = reference.getTypeDefinition() == null
-          ? null
-          : reference.getTypeDefinition().toNodeId(namespaceTable).orElse(null);
       candidate = candidates.computeIfAbsent(key, k -> new Candidate(child, k, name, typeDefinition));
       candidate.paths.add(path);
     }
@@ -244,14 +253,23 @@ final class AddressSpaceCrawler {
     }
   }
 
+  /** A Variable of PropertyType: metadata of its parent, whichever reference led to it. */
+  static boolean isPropertyVariable(NodeClass nodeClass, NodeId typeDefinition) {
+    return nodeClass == NodeClass.Variable && NodeIds.PropertyType.equals(typeDefinition);
+  }
+
   /**
    * Adds a node to the inventory the first time it is reached. The crawl is breadth-first, so the
    * recorded path is the node's shortest one.
    */
   private void record(String key, ReferenceDescription reference, QueueEntry parent, String path) {
-    if (nodes.containsKey(key)) {
+    NodeEntry known = nodes.get(key);
+    if (known != null) {
+      known.parentKeys().add(parent.key()); // another parent: the node is reachable on several paths
       return;
     }
+    Set<String> parentKeys = new LinkedHashSet<>();
+    parentKeys.add(parent.key());
     NodeId typeDefinition = reference.getTypeDefinition() == null || reference.getTypeDefinition().isNull()
         ? null
         : reference.getTypeDefinition().toNodeId(namespaceTable).orElse(null);
@@ -262,6 +280,7 @@ final class AddressSpaceCrawler {
         reference.getNodeClass(),
         path,
         parent.key(),
+        parentKeys,
         reference.getReferenceTypeId(),
         typeDefinition));
   }
@@ -288,8 +307,12 @@ final class AddressSpaceCrawler {
           e.nodeClass() == null ? null : e.nodeClass().name(),
           e.path(),
           e.parentKey(),
+          List.copyOf(e.parentKeys()),
           name.apply(e.referenceType()),
-          name.apply(e.typeDefinition())));
+          name.apply(e.typeDefinition()),
+          e.typeDefinition() == null || e.typeDefinition().isNull()
+              ? null
+              : NodeIdMapper.toExpandedString(e.typeDefinition(), namespaceTable)));
     }
     return list;
   }

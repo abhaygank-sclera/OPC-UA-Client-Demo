@@ -2,6 +2,7 @@ package com.example.opcuademo.client.web;
 
 import com.example.opcuademo.client.activity.ActivityLogAppender;
 import com.example.opcuademo.client.activity.LogEntry;
+import com.example.opcuademo.client.connection.ConnectionInfoChangedEvent;
 import com.example.opcuademo.client.connection.ConnectionStateChangedEvent;
 import com.example.opcuademo.client.connection.ConnectionTargetChangedEvent;
 import com.example.opcuademo.client.connection.OpcUaConnectionManager;
@@ -104,6 +105,12 @@ public class SseBroadcaster implements SmartLifecycle {
   /** The Connect dialog switched the server: the pages show the new target before its session is up. */
   @EventListener
   public void onTargetChanged(ConnectionTargetChangedEvent event) {
+    broadcast("connection", connectionInfo());
+  }
+
+  /** A connection attempt failed: new last error, retry time or rejected server certificate. */
+  @EventListener
+  public void onConnectionInfoChanged(ConnectionInfoChangedEvent event) {
     broadcast("connection", connectionInfo());
   }
 

@@ -209,6 +209,37 @@
   #connect-dlg .notes li + li { margin-top: 2px; }
   #connect-dlg #cd-error { margin: 8px 0 0; }
   #connect-dlg .locked { margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--border); background: var(--chrome-2); }
+
+  /* ---------- certificates and certificate validation ---------- */
+  #cert-dlg { width: min(1000px, 96vw); }
+  #cv-dlg { width: min(660px, 94vw); }
+  #cert-dlg .body, #cv-dlg .body { max-height: min(74vh, 760px); overflow: auto; }
+  dialog .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  dialog a.btn { color: inherit; text-decoration: none; display: inline-block; }
+  .cert-section { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 4px; font-weight: 600; }
+  .cert-section:first-child { margin-top: 0; }
+  .cert-section .muted { font-weight: 400; }
+  .cert-table { border: 1px solid var(--border); max-height: 200px; overflow: auto; }
+  .cert-table .placeholder { padding: 8px; }
+  .cert-table td.actions { width: 1%; max-width: none; text-align: right; }
+  .cert-table td.actions .btn { padding: 0 10px; margin-left: 4px; }
+  .cert-table tr.pending td:first-child { box-shadow: inset 3px 0 var(--bad); }
+  .cert-details { border: 1px solid var(--border); }
+  .cert-actions { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .cert-note { margin: 10px 0 0; color: var(--muted); font-size: 11px; }
+  .cert-actions .cert-note { margin: 0 0 0 6px; flex: 1; min-width: 260px; }
+  .cert-folders { border-collapse: collapse; margin-top: 2px; }
+  .cert-folders td { padding: 1px 10px 1px 0; vertical-align: top; }
+  .cert-folders td:first-child { white-space: nowrap; }
+  .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid currentColor; border-radius: 8px; font-size: 10.5px; font-weight: 400; }
+  .tag.bad { color: var(--bad); }
+  .tag.warn { color: var(--uncertain); }
+  .banner { margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--border); border-left-width: 3px; background: var(--chrome-2); }
+  .banner.bad { border-left-color: var(--bad); }
+  .banner.warn { border-left-color: var(--uncertain); }
+  #cv-dlg .lead { margin: 0 0 8px; }
+  #cv-dlg .hint { margin: 8px 0 0; }
+  #cv-error, #ct-error { margin: 8px 0 0; }
   a { color: var(--accent); }
 </style>
 </head>
@@ -235,6 +266,7 @@
   <symbol id="i-locate" viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.2 1.3h5.8v7.7h-11z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8.5" cy="9" r="1.6" fill="currentColor"/></symbol>
   <symbol id="i-clear" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6"/></symbol>
   <symbol id="i-connect" viewBox="0 0 16 16"><path d="M6 1.5v3.2M10 1.5v3.2M4.3 4.7h7.4v2.6a3.7 3.7 0 0 1-7.4 0zM8 11v3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="i-cert" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 5.5h5M4 8h3" stroke="currentColor" stroke-width="1.2"/><circle cx="11.3" cy="9.6" r="1.9" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.2 11.3l-.5 3 1.6-.9 1.6.9-.5-3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></symbol>
   <symbol id="i-disconnect" viewBox="0 0 16 16"><path d="M6 1.5v3.2M10 1.5v3.2M4.3 4.7h7.4v2.6a3.7 3.7 0 0 1-7.4 0zM8 11v3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2 14L14 2" style="stroke: var(--bad)" stroke-width="1.6"/></symbol>
 </svg>
 
@@ -245,6 +277,7 @@
         <button data-cmd="reload">Reload <span class="key">F5</span></button>
         <hr>
         <button data-cmd="api-docs">API documentation (Swagger UI)</button>
+        <button data-cmd="devices">Devices view</button>
         <button data-cmd="classic">Detailed client view (charts)</button>
       </div>
     </div>
@@ -264,6 +297,7 @@
       <div class="menu-items">
         <button data-cmd="connect" data-needs="change">Connect…</button>
         <button data-cmd="disconnect" data-needs="session">Disconnect</button>
+        <button data-cmd="certificates">Certificates…</button>
         <hr>
         <button data-cmd="discover">Run discovery now</button>
         <button data-cmd="refresh-tree">Refresh address space</button>
@@ -284,6 +318,7 @@
   <div id="toolbar">
     <button class="tb" data-cmd="connect" data-needs="change" title="Connect to an OPC UA server: endpoint URL, security and user identity"><svg class="ico"><use href="#i-connect"/></svg>Connect</button>
     <button class="tb" data-cmd="disconnect" data-needs="session" title="Close the session and stay disconnected"><svg class="ico"><use href="#i-disconnect"/></svg>Disconnect</button>
+    <button class="tb" data-cmd="certificates" title="This client's certificate, and the trusted and rejected server certificates"><svg class="ico"><use href="#i-cert"/></svg>Certificates</button>
     <span class="tb-sep"></span>
     <button class="tb" data-cmd="discover" title="Crawl the address space again and update the monitored items (POST /api/discovery/run)"><svg class="ico"><use href="#i-discover"/></svg>Discover</button>
     <button class="tb" data-cmd="refresh-tree" title="Browse the address space again from Root"><svg class="ico"><use href="#i-refresh"/></svg>Refresh</button>
@@ -427,7 +462,7 @@
     <p style="margin-top:0"><b>OPC UA Client</b>, a web front end of a Spring Boot client built on Eclipse Milo.</p>
     <p>It discovers every node below the configured browse roots, monitors the readable variables, and lets you browse any node of the server with its attributes and references.</p>
     <p class="muted" id="about-server"></p>
-    <p><a href="/swagger-ui.html" target="_blank" rel="noopener">REST API</a> &middot; <a href="/actuator/health" target="_blank" rel="noopener">Health</a> &middot; <a href="/client.html" target="_blank" rel="noopener">Detailed client view</a></p>
+    <p><a href="/swagger-ui.html" target="_blank" rel="noopener">REST API</a> &middot; <a href="/actuator/health" target="_blank" rel="noopener">Health</a> &middot; <a href="/devices.html" target="_blank" rel="noopener">Devices view</a> &middot; <a href="/client.html" target="_blank" rel="noopener">Detailed client view</a></p>
   </div>
   <div class="buttons"><button id="about-close">Close</button></div>
 </dialog>
@@ -475,6 +510,35 @@
       <button type="submit" id="cd-connect" class="primary">Connect</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="cert-dlg" aria-labelledby="ct-title">
+  <h2 id="ct-title">Certificates</h2>
+  <div class="body">
+    <div id="ct-body"></div>
+    <p class="error-text" id="ct-error" role="alert" hidden></p>
+  </div>
+  <div class="buttons">
+    <button type="button" id="ct-refresh">Refresh</button>
+    <span class="spacer"></span>
+    <button type="button" id="ct-close" class="primary">Close</button>
+  </div>
+</dialog>
+
+<dialog id="cv-dlg" aria-labelledby="cv-title">
+  <h2 id="cv-title">Certificate validation</h2>
+  <div class="body">
+    <p class="lead" id="cv-lead"></p>
+    <div class="cert-details" id="cv-details"></div>
+    <p class="hint" id="cv-hint"></p>
+    <p class="error-text" id="cv-error" role="alert" hidden></p>
+  </div>
+  <div class="buttons">
+    <button type="button" id="cv-manage">Manage certificates…</button>
+    <span class="spacer"></span>
+    <button type="button" id="cv-later">Not now</button>
+    <button type="button" id="cv-trust" class="primary">Trust server certificate</button>
+  </div>
 </dialog>
 
 <script>
@@ -761,6 +825,7 @@ document.addEventListener('keydown', e => {
 const commands = {
   reload: () => location.reload(),
   'api-docs': () => window.open('/swagger-ui.html', '_blank', 'noopener'),
+  devices: () => window.open('/devices.html', '_blank', 'noopener'),
   classic: () => window.open('/client.html', '_blank', 'noopener'),
   health: () => window.open('/actuator/health', '_blank', 'noopener'),
   about: () => { $('about-server').textContent = state.conn ? 'Connected to ' + (state.conn.endpointUrl || state.conn.configuredEndpointUrl) : ''; $('about').showModal(); },
@@ -778,6 +843,7 @@ const commands = {
   },
   connect: () => openConnectDialog(),
   disconnect: () => disconnectServer(),
+  certificates: () => openCertificates(),
   discover: runDiscovery,
   'refresh-tree': () => loadTree(),
   read: () => state.selected && readValue(state.selected.nodeId),
@@ -867,6 +933,7 @@ function renderProject() {
       canChange && c.state !== 'DISCONNECTED' && { label: 'Disconnect', action: disconnectServer },
       canChange && '-',
       { label: 'Server Diagnostics', action: () => showTab('server') },
+      { label: 'Certificates…', action: openCertificates },
       { label: 'Copy endpoint URL', action: () => copyText(c.configuredEndpointUrl) },
     ]);
   };
@@ -906,6 +973,10 @@ function renderConnection(c) {
   // A new session may belong to a restarted server whose nodes have other identifiers now.
   else if (c.sessionId && previousSession && c.sessionId !== previousSession && tree.loaded) reloadTree();
   if (document.querySelector('#tab-server.active')) renderDiagnostics(false);
+  const rejectionKey = certKey(c.rejectedServerCertificate);
+  if (rejectionKey !== state.rejectionKey && ct.dialog.open && !ct.busy) loadCertificates();
+  state.rejectionKey = rejectionKey;
+  checkCertificatePrompt(c);
 }
 
 /**
@@ -1588,6 +1659,11 @@ async function renderDiagnostics(withEndpoints = true) {
     ['Chosen in', c.targetSource === 'web UI' ? 'the Connect dialog (remembered for the next start)' : 'the configuration (opcua.endpoint-url)'],
     c.targetSource === 'web UI' && ['Configured default', h('span', { class: 'mono', text: c.defaultEndpointUrl })],
     ['Security policy', c.securityPolicy], ['Security mode', c.securityMode],
+    ['Server certificate', c.rejectedServerCertificate
+      ? h('span', null, h('span', { class: 'error-text', text: 'rejected by this client (' + c.rejectedServerCertificate.reason.name + ') ' }),
+          h('button', { class: 'tb', title: 'Show the certificate and trust it', onclick: () => showValidation(c.rejectedServerCertificate, c) }, 'Review…'))
+      : c.securityPolicy === 'None' ? 'not checked (security policy None)'
+      : c.state === 'CONNECTED' ? 'trusted' : '–'],
     ['User identity', c.identityType + (c.username ? ' (' + c.username + ')' : '')],
     ['Application URI', c.applicationUri], ['Session name', c.sessionName], ['Session id', c.sessionId],
     ['Connected since', fmtDateTime(c.connectedSince)], ['Reconnects', c.reconnects],
@@ -1595,7 +1671,9 @@ async function renderDiagnostics(withEndpoints = true) {
     c.lastError && ['Last error', h('span', { class: 'error-text', text: c.lastError })],
     c.nextRetryAt && ['Next retry', fmtDateTime(c.nextRetryAt)],
   ]), false,
-    c.endpointChangeAllowed !== false && h('button', { class: 'tb', 'data-cmd': 'connect', title: 'Connect to another server or with other settings' }, icon('connect'), 'Connect…'));
+    h('span', { style: 'display:inline-flex;gap:2px' },
+      c.endpointChangeAllowed !== false && h('button', { class: 'tb', 'data-cmd': 'connect', title: 'Connect to another server or with other settings' }, icon('connect'), 'Connect…'),
+      h('button', { class: 'tb', 'data-cmd': 'certificates', title: "This client's certificate, and the trusted and rejected server certificates" }, icon('cert'), 'Certificates…')));
   const subscription = box('Subscription', kv([
     ['Subscription id', sub.subscriptionId],
     ['Publishing interval', (sub.revisedPublishingIntervalMs ?? '–') + ' ms (requested ' + sub.requestedPublishingIntervalMs + ')'],
@@ -1889,6 +1967,269 @@ async function disconnectServer() {
     message('Disconnect failed: ' + e.message, true);
   }
 }
+
+// ===================================================================== certificates
+// This client's certificate and its trust list for server certificates (GET /api/certificates),
+// like the certificate manager of a desktop OPC UA client, and the "Certificate validation" prompt
+// that opens when the client rejects a server certificate (connection.rejectedServerCertificate).
+// Certificate fields come from the server: they only ever reach the page as text.
+const ct = { dialog: $('cert-dlg'), data: null, selected: null, busy: false };
+const cv = { dialog: $('cv-dlg'), key: null, rejection: null };
+const CV_DISMISSED = 'opcua.certificatePrompt.dismissed';
+
+/** One prompt per certificate and reason: a new reason (e.g. after trusting it) asks again. */
+const certKey = r => r ? r.certificate.thumbprint + ':' + r.reason.name : null;
+const mono = text => h('span', { class: 'mono', text: text || '–' });
+
+function fmtCertTime(iso) {
+  if (!iso) return '–';
+  const d = new Date(iso);
+  return isNaN(d) ? String(iso) : d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour12: false });
+}
+
+function validityTag(cert) {
+  if (cert.validity === 'EXPIRED') return h('span', { class: 'tag bad', text: 'expired' });
+  if (cert.validity === 'NOT_YET_VALID') return h('span', { class: 'tag warn', text: 'not yet valid' });
+  return null;
+}
+
+const hostNames = cert => [...(cert.dnsNames || []), ...(cert.ipAddresses || [])].join(', ');
+
+function certDetails(cert, extra) {
+  return kv([
+    ...(extra || []),
+    ['Name', cert.commonName],
+    ['Subject', cert.subject],
+    ['Issuer', cert.selfSigned ? 'self-signed' : cert.issuer],
+    ['Application URI', mono(cert.applicationUri)],
+    ['Host names', hostNames(cert)],
+    ['Valid', h('span', null, fmtCertTime(cert.notBefore) + ' – ' + fmtCertTime(cert.notAfter), validityTag(cert))],
+    ['SHA-1 thumbprint', mono(cert.thumbprint)],
+    ['Serial number', mono(cert.serialNumber)],
+    ['Key', cert.publicKey + ', signed with ' + cert.signatureAlgorithm],
+  ]);
+}
+
+async function openCertificates() {
+  ct.selected = null;
+  ctError(null);
+  $('ct-body').replaceChildren(h('div', { class: 'placeholder', text: 'Loading…' }));
+  if (!ct.dialog.open) ct.dialog.showModal();
+  await loadCertificates();
+}
+
+async function loadCertificates() {
+  try {
+    ct.data = await api('/api/certificates');
+    ctError(null);
+  } catch (e) {
+    ct.data = null;
+    ctError('Certificates are not available: ' + e.message);
+  }
+  renderCertificates();
+}
+
+function ctError(text) {
+  $('ct-error').textContent = text || '';
+  $('ct-error').hidden = !text;
+}
+
+function renderCertificates() {
+  const d = ct.data;
+  if (!d) { $('ct-body').replaceChildren(); return; }
+  const locked = !d.changesAllowed;
+  const pending = d.pendingRejection;
+  const pendingTp = pending ? pending.certificate.thumbprint : null;
+  const selected = [...d.rejected, ...d.trusted, ...d.issuers].find(c => c.thumbprint === ct.selected);
+  const client = d.clientCertificate;
+
+  const button = (label, title, action, primary) => h('button', {
+    class: 'btn' + (primary ? ' primary' : ''), title, disabled: locked || ct.busy,
+    onclick: e => { e.stopPropagation(); action(); },
+  }, label);
+  const section = (title, note) => h('div', { class: 'cert-section' }, title, note ? h('span', { class: 'muted', text: note }) : null);
+  const table = (list, empty, actions, markPending) => h('div', { class: 'cert-table' }, !list.length
+    ? h('div', { class: 'placeholder', text: empty })
+    : h('table', { class: 'grid' },
+      h('thead', null, h('tr', null, ['Name', 'Application URI', 'Valid until', 'SHA-1 thumbprint', ''].map(t => h('th', { text: t })))),
+      h('tbody', null, list.map(cert => {
+        const last = markPending && cert.thumbprint === pendingTp;
+        return h('tr', {
+          class: [cert.thumbprint === ct.selected ? 'sel' : '', last ? 'pending' : ''].join(' ').trim() || null,
+          title: cert.subject + '\nClick for details',
+          onclick: () => { ct.selected = ct.selected === cert.thumbprint ? null : cert.thumbprint; renderCertificates(); },
+        },
+          h('td', null, cert.commonName, last ? h('span', { class: 'tag bad', text: 'last attempt' }) : null),
+          h('td', { class: 'mono', text: cert.applicationUri || '–' }),
+          h('td', null, fmtCertTime(cert.notAfter), validityTag(cert)),
+          h('td', { class: 'mono', text: cert.thumbprint }),
+          h('td', { class: 'actions' }, actions(cert)));
+      }))));
+
+  const parts = [];
+  if (d.trustAllServerCerts) {
+    parts.push(h('p', { class: 'banner warn', text: 'opcua.trust-all-server-certs=true: this client accepts every server '
+      + 'certificate without validation (for testing only). The trust list below is not used.' }));
+  }
+  if (locked) {
+    parts.push(h('p', { class: 'banner', text: 'Changing the trust list from this page is turned off '
+      + '(opcua.allow-trust-list-change=false). Manage the folders listed at the bottom on the client machine.' }));
+  }
+  if (pending) {
+    parts.push(h('p', { class: 'banner bad' }, 'The last connection attempt failed: this client rejected the certificate of ',
+      h('b', { text: pending.certificate.commonName }), ' (' + pending.reason.name + '). ',
+      pending.canTrust ? 'Compare its SHA-1 thumbprint with the one the server shows, then click Trust.' : pending.hint));
+  }
+
+  parts.push(section('This client', 'its application instance certificate, which the server has to trust'));
+  parts.push(h('div', { class: 'cert-details' }, kv([
+    ['Name', client.commonName],
+    ['Application URI', mono(client.applicationUri)],
+    ['SHA-1 thumbprint', mono(client.thumbprint)],
+    ['Valid until', h('span', null, fmtCertTime(client.notAfter), validityTag(client))],
+    ['Host names', hostNames(client)],
+  ])));
+  parts.push(h('div', { class: 'cert-actions' },
+    h('a', { class: 'btn', href: d.clientCertificateUrl, download: 'client-certificate.der', title: "DER file, to import into the server's trust list" }, 'Download certificate (.der)'),
+    h('button', { class: 'btn', onclick: () => copyText(client.thumbprint) }, 'Copy thumbprint'),
+    h('span', { class: 'cert-note', text: 'Trust it on the server – Prosys: Certificates tab, select the client, Trust. '
+      + 'Kepware: OPC UA Configuration Manager › Trusted Clients › Trust. The demo server trusts it automatically.' })));
+
+  parts.push(section('Rejected server certificates', 'servers presenting them are refused'));
+  parts.push(table(d.rejected, 'None. A server certificate this client does not trust shows up here after a connection attempt.',
+    cert => [
+      button('Trust', 'Trust this server certificate (moves it to the trusted list)', () => certAction('trust', cert), true),
+      button('Delete', 'Delete it from the rejected list (it comes back if the client connects to that server again)', () => certAction('delete', cert)),
+    ], true));
+
+  parts.push(section('Trusted server certificates', 'servers presenting them are accepted'));
+  parts.push(table(d.trusted, 'None yet.',
+    cert => [button('Remove trust', 'Move it back to the rejected list. An open session stays; the next new connection is refused.', () => certAction('untrust', cert))],
+    false));
+
+  if (d.issuers.length) {
+    parts.push(section('CA certificates', 'issuer list, used to build certificate chains'));
+    parts.push(table(d.issuers, '', () => [], false));
+  }
+  if (selected) {
+    parts.push(section('Details', selected.commonName));
+    parts.push(h('div', { class: 'cert-details' }, certDetails(selected)));
+  }
+  parts.push(h('div', { class: 'cert-note' },
+    h('div', { text: 'Folders on the client machine (files copied there by hand are picked up without a restart):' }),
+    h('table', { class: 'cert-folders' }, h('tbody', null, [['Trusted', d.trustedDir], ['CA (issuer)', d.issuerDir], ['Rejected', d.rejectedDir]]
+      .map(([label, dir]) => h('tr', null, h('td', { text: label }), h('td', null, mono(dir))))))));
+  $('ct-body').replaceChildren(...parts);
+}
+
+async function certAction(kind, cert) {
+  if (ct.busy) return;
+  ct.busy = true;
+  renderCertificates();
+  try {
+    if (kind === 'trust') {
+      ct.data = await trustCertificate(cert.thumbprint);
+      message('Server certificate ' + cert.commonName + ' trusted' + (state.conn && state.conn.state !== 'CONNECTED' ? '; connecting…' : ''));
+    } else if (kind === 'untrust') {
+      ct.data = await api('/api/certificates/trusted/' + enc(cert.thumbprint), { method: 'DELETE' });
+      message('Server certificate ' + cert.commonName + ' is no longer trusted (applies to the next new connection)');
+    } else {
+      ct.data = await api('/api/certificates/rejected/' + enc(cert.thumbprint), { method: 'DELETE' });
+      message('Rejected certificate ' + cert.commonName + ' deleted');
+    }
+    ctError(null);
+  } catch (e) {
+    ctError(e.message);
+  } finally {
+    ct.busy = false;
+    renderCertificates();
+  }
+}
+
+// JSON body on purpose: other web sites cannot send it without a CORS preflight.
+const trustCertificate = thumbprint => api('/api/certificates/trust',
+  { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ thumbprint }) });
+
+$('ct-close').addEventListener('click', () => ct.dialog.close());
+$('ct-refresh').addEventListener('click', loadCertificates);
+
+// ---- certificate validation prompt
+function dismissedPrompts() {
+  try { return new Set(JSON.parse(sessionStorage.getItem(CV_DISMISSED) || '[]')); } catch (e) { return new Set(); }
+}
+
+function dismissPrompt(key) {
+  if (!key) return;
+  const keys = dismissedPrompts();
+  keys.add(key);
+  try { sessionStorage.setItem(CV_DISMISSED, JSON.stringify([...keys])); } catch (e) { /* storage unavailable */ }
+}
+
+function cvError(text) {
+  $('cv-error').textContent = text || '';
+  $('cv-error').hidden = !text;
+}
+
+/** Opens, updates or closes the prompt for connection snapshot c (SSE events and the keepalive refresh). */
+function checkCertificatePrompt(c) {
+  const r = c && c.rejectedServerCertificate;
+  if (!r) {
+    if (cv.dialog.open) cv.dialog.close(); // trusted meanwhile (maybe in another tab), or connected
+    cv.key = null;
+    return;
+  }
+  if (cv.dialog.open) {
+    if (certKey(r) !== cv.key) renderValidation(r, c);
+    return;
+  }
+  // Not over another dialog (Connect, Certificates): the Certificates dialog shows the rejection itself.
+  if (dismissedPrompts().has(certKey(r)) || document.querySelector('dialog[open]')) return;
+  showValidation(r, c);
+}
+
+function showValidation(r, c) {
+  renderValidation(r, c);
+  if (!cv.dialog.open) cv.dialog.showModal();
+  // Whether this page may change the trust list is not part of the connection snapshot.
+  api('/api/certificates').then(d => {
+    if (!d.changesAllowed && cv.rejection === r) {
+      $('cv-trust').disabled = true;
+      cvError('Changing the trust list from this page is turned off (opcua.allow-trust-list-change=false).');
+    }
+  }).catch(() => { /* the Trust request reports the error */ });
+}
+
+function renderValidation(r, c) {
+  cv.key = certKey(r);
+  cv.rejection = r;
+  cvError(null);
+  $('cv-lead').replaceChildren('This client rejected the certificate of the server at ',
+    mono(c.endpointUrl || c.configuredEndpointUrl), ': ', h('b', { text: r.reason.name }), '.');
+  $('cv-details').replaceChildren(certDetails(r.certificate,
+    [['Rejected', fmtDateTime(r.rejectedAt) + ' – ' + r.reason.name + ' (' + r.reason.hex + ')']]));
+  $('cv-hint').textContent = r.hint;
+  $('cv-hint').className = 'hint ' + (r.canTrust ? 'muted' : 'error-text');
+  $('cv-trust').disabled = !r.canTrust;
+  $('cv-trust').title = r.canTrust ? 'Add this certificate to the trust list and connect' : 'Trusting this certificate would not fix the failure';
+}
+
+$('cv-trust').addEventListener('click', async () => {
+  const r = cv.rejection;
+  if (!r) return;
+  $('cv-trust').disabled = true;
+  cvError(null);
+  try {
+    await trustCertificate(r.certificate.thumbprint);
+    cv.dialog.close();
+    message('Server certificate ' + r.certificate.commonName + ' trusted; connecting…');
+  } catch (e) {
+    cvError(e.message);
+    $('cv-trust').disabled = false;
+  }
+});
+$('cv-later').addEventListener('click', () => { dismissPrompt(cv.key); cv.dialog.close(); });
+$('cv-manage').addEventListener('click', () => { dismissPrompt(cv.key); cv.dialog.close(); openCertificates(); });
+cv.dialog.addEventListener('cancel', () => dismissPrompt(cv.key)); // Escape
 
 // ===================================================================== log
 const log = { body: $('log').tBodies[0], lastSeq: 0, max: 1000 };

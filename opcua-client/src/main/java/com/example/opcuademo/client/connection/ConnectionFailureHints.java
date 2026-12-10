@@ -1,6 +1,8 @@
 package com.example.opcuademo.client.connection;
 
 import com.example.opcuademo.client.config.OpcUaClientProperties;
+import com.example.opcuademo.client.model.CertificateInfo;
+import com.example.opcuademo.client.model.ServerCertificateRejection;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.nio.channels.UnresolvedAddressException;
@@ -53,7 +55,8 @@ public final class ConnectionFailureHints {
    *
    * @param target the server and settings of the failed attempt (configured or from the web UI)
    * @param clientRejectedServerCertificate true if our own validator just rejected the server
-   *     certificate (then the problem is on the client side, not the server side)
+   *     certificate (then the problem is on the client side, not the server side; the hint is the
+   *     one of {@link ClientSecurity#lastRejection()})
    */
   public static Optional<String> hint(
       Throwable t, ConnectionTarget target, OpcUaClientProperties props, ClientSecurity security,
@@ -78,9 +81,10 @@ public final class ConnectionFailureHints {
     long code = status.get().value() & 0xFFFF0000L; // ignore the info bits
 
     if (clientRejectedServerCertificate) {
-      return Optional.of(
-          "This client does not trust the server certificate. Move it from " + security.rejectedCertsDir()
-              + " to " + security.trustedCertsDir() + " (or set opcua.trust-all-server-certs=true for testing only).");
+      ServerCertificateRejection rejection = security.lastRejection();
+      if (rejection != null) {
+        return Optional.of(rejection.hint());
+      }
     }
     if (code == StatusCodes.Bad_SecurityChecksFailed
         || code == StatusCodes.Bad_CertificateUntrusted
@@ -89,10 +93,11 @@ public final class ConnectionFailureHints {
         || code == StatusCodes.Bad_CertificateRevocationUnknown) {
       return Optional.of(
           "The server rejected the client certificate (SHA-1 " + security.certificateThumbprint() + "). "
-              + "On the server, move the client certificate from the server's rejected folder to its trusted folder "
-              + "(demo server: security/server/pki/rejected/certs -> security/server/pki/trusted/certs; "
-              + "Kepware: OPC UA Configuration Manager > Trusted Clients > Trust). "
-              + "The client certificate is also exported to " + security.certificateFile() + ".");
+              + "Trust it on the server (Prosys: Certificates tab, select the client, Trust; "
+              + "Kepware: OPC UA Configuration Manager > Trusted Clients > Trust; demo server: move it from "
+              + "security/server/pki/rejected/certs to security/server/pki/trusted/certs). "
+              + "The client certificate is exported to " + security.certificateFile()
+              + " and can be downloaded in the web UI (Server > Certificates...) or from GET /api/certificates/client.");
     }
     if (code == StatusCodes.Bad_CertificateUriInvalid) {
       return Optional.of(
@@ -125,6 +130,60 @@ public final class ConnectionFailureHints {
       return Optional.of("The server is not reachable or closed the connection (" + target.endpointUrl() + ").");
     }
     return Optional.empty();
+  }
+
+  /**
+   * What to do about a server certificate this client rejected.
+   *
+   * @param canTrust trusting the certificate would fix the failure
+   * @param expectedApplicationUri the server's ApplicationUri the certificate was checked against (null
+   *     when the check ran while opening the secure channel)
+   */
+  public static String serverCertificateHint(
+      StatusCode status, CertificateInfo certificate, boolean canTrust, String expectedApplicationUri,
+      ServerTrustStore trustStore) {
+    long code = status.value() & 0xFFFF0000L;
+    if (ClientSecurity.isTrustFailure(status)) {
+      if (canTrust) {
+        return "This client does not trust the server certificate. Compare its SHA-1 thumbprint with the one the server "
+            + "shows, then trust it: Server > Certificates... in the web UI, POST /api/certificates/trust, or move the file "
+            + "from " + trustStore.rejectedCertsDir() + " to " + trustStore.trustedCertsDir()
+            + " (opcua.trust-all-server-certs=true skips the check, for testing only).";
+      }
+      return "The server certificate was issued by '" + certificate.issuer() + "', whose CA certificate this client does "
+          + "not have and the server did not send. Put the CA certificate into " + trustStore.issuerCertsDir() + " (or into "
+          + trustStore.trustedCertsDir() + " to trust everything that CA issues), then trust the server certificate.";
+    }
+    if (code == StatusCodes.Bad_CertificateUriInvalid) {
+      return "The URI in the server certificate's SubjectAltName ("
+          + (certificate.applicationUri() == null ? "none" : "'" + certificate.applicationUri() + "'")
+          + ") does not match the server's ApplicationUri"
+          + (expectedApplicationUri == null ? "" : " '" + expectedApplicationUri + "'")
+          + ". Trusting the certificate does not help: the server needs a certificate issued for its ApplicationUri.";
+    }
+    if (code == StatusCodes.Bad_CertificateTimeInvalid || code == StatusCodes.Bad_CertificateIssuerTimeInvalid) {
+      return "The server certificate or its CA is expired or not yet valid (server certificate valid from "
+          + certificate.notBefore() + " to " + certificate.notAfter()
+          + "). Check the clocks of both machines, or renew the certificate on the server.";
+    }
+    if (code == StatusCodes.Bad_CertificateHostNameInvalid) {
+      return "The host name of the endpoint URL is not one of the server certificate's host names "
+          + certificate.dnsNames() + " / " + certificate.ipAddresses()
+          + ". Connect with a host name the certificate contains, or renew the certificate on the server.";
+    }
+    if (code == StatusCodes.Bad_CertificateRevoked || code == StatusCodes.Bad_CertificateIssuerRevoked) {
+      return "The server certificate or its CA is revoked by a CRL in this client's trust list.";
+    }
+    if (code == StatusCodes.Bad_CertificateRevocationUnknown || code == StatusCodes.Bad_CertificateIssuerRevocationUnknown) {
+      return "The revocation status of the server certificate is unknown: put the CA's CRL into "
+          + trustStore.issuerCertsDir().resolveSibling("crl") + " or " + trustStore.trustedCertsDir().resolveSibling("crl") + ".";
+    }
+    if (code == StatusCodes.Bad_CertificateUseNotAllowed || code == StatusCodes.Bad_CertificateIssuerUseNotAllowed) {
+      return "The key usage of the server certificate does not allow its use as an OPC UA application instance "
+          + "certificate. Renew the certificate on the server.";
+    }
+    return "The server certificate failed validation (" + statusName(status) + "). Look at it in the web UI "
+        + "(Server > Certificates...).";
   }
 
   public static String statusName(StatusCode sc) {

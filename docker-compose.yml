@@ -38,8 +38,9 @@ services:
       SPRING_PROFILES_ACTIVE: ${CLIENT_PROFILE:-local}
       # Default: the demo-server container. Override (e.g. in .env) to use another server.
       OPCUA_ENDPOINT_URL: ${OPCUA_ENDPOINT_URL:-opc.tcp://demo-server:4840/demo}
-      # A secure first start needs the server certificate in security/client/pki/trusted/certs
-      # (see README). For a quick secure demo only: OPCUA_TRUST_ALL_SERVER_CERTS=true
+      # A secure first connection fails until the server certificate is trusted: the web page
+      # prompts for it (or Server > Certificates..., see README section 6).
+      # For a quick secure demo only: OPCUA_TRUST_ALL_SERVER_CERTS=true
       OPCUA_TRUST_ALL_SERVER_CERTS: ${OPCUA_TRUST_ALL_SERVER_CERTS:-false}
     volumes:
       - ./security:/app/security

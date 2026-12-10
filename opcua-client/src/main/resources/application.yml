@@ -34,6 +34,10 @@ opcua:
   # after a restart instead of endpoint-url; "Use configured default" in the dialog goes back to
   # endpoint-url. The web API has no authentication: set false where untrusted users reach the port.
   allow-endpoint-change: true
+  # The Certificates dialog of the web page (and POST /api/certificates/trust, DELETE
+  # /api/certificates/...) can trust or untrust server certificates. Set false where untrusted users
+  # reach the port; trust is then managed in security-dir/pki/trusted/certs only.
+  allow-trust-list-change: true
   connection-file: ./data/connection.json
   reconnect:
     initial-delay-ms: 1000
@@ -81,6 +85,11 @@ opcua:
     max-monitored-items: 10000     # never monitor more than this many variables (protects client and server)
     history-size: 500
     stale-check-interval-ms: 2000
+  # Devices page (/devices.html, /api/devices): a device is the nearest non-folder Object above a
+  # variable; folders, DI ParameterSet/MethodSet, alarms, conditions and state machines are not devices.
+  devices:
+    exclude-paths:                 # Objects that are never devices, with everything below them
+      - Objects/ServerControl      # Prosys Simulation Server's simulation controls
 
 management:
   endpoints:

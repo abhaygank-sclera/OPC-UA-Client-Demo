@@ -1,7 +1,8 @@
 # Basic256Sha256 + SignAndEncrypt + user name/password.
-# The server certificate must be trusted by the client (copy it from
-# security/client/pki/rejected/certs to security/client/pki/trusted/certs after the first attempt)
-# and the client certificate by the server (the demo server auto-trusts it; Kepware does not).
+# The server certificate must be trusted by the client (after the first attempt: the prompt or
+# Server > Certificates... in the web UI, POST /api/certificates/trust, or move the file from
+# security/client/pki/rejected/certs to security/client/pki/trusted/certs) and the client
+# certificate by the server (the demo server auto-trusts it; Kepware and Prosys do not).
 #   mvn -pl opcua-client spring-boot:run -Dspring-boot.run.profiles=secure
 opcua:
   security-policy: Basic256Sha256

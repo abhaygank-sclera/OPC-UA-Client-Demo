@@ -149,7 +149,10 @@ created, and strings or arrays. Their values are shown as text. A numeric variab
 configured deadband filter; others get a plain data change filter.
 
 Variables that are **HasProperty** children (EngineeringUnits, EURange, ...) are still never
-sensors; they are metadata of their parent.
+sensors; they are metadata of their parent. The same holds for a variable of **PropertyType** that
+is reached through another reference: a DI-style `Identification` folder Organizes the nameplate
+properties (Manufacturer, SerialNumber, ...) of its device. It is listed in the inventory, but not
+browsed further or monitored.
 
 ### 3.3 Only sensor values: the live-value filter
 

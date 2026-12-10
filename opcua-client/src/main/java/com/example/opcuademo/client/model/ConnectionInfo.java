@@ -12,6 +12,8 @@ import java.util.List;
  * {@code defaultEndpointUrl} is always the configured {@code opcua.endpoint-url}.
  * {@code endpointUrl} is the URL of the endpoint actually selected. {@code serverStartTime} is the
  * server's ServerStatus.StartTime (null if not reported); it changes when the server restarts.
+ * {@code rejectedServerCertificate} is set while the last attempt failed because this client did
+ * not accept the server certificate (see {@code GET /api/certificates}).
  */
 public record ConnectionInfo(
     ConnectionState state,
@@ -28,6 +30,7 @@ public record ConnectionInfo(
     long reconnects,
     String lastError,
     Instant nextRetryAt,
+    ServerCertificateRejection rejectedServerCertificate,
     List<String> namespaceArray,
     Instant serverStartTime,
     String defaultEndpointUrl,

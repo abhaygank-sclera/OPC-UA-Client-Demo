@@ -290,13 +290,38 @@ public class OpcUaConnectionManager implements SmartLifecycle {
       long delay = backoffMillis(attempt);
       nextRetryAt = Instant.now().plusMillis(delay);
       log.warn("Connection attempt {} to {} failed: {}. Retrying in {} ms.", attempt, t.endpointUrl(), lastError, delay);
-      boolean clientRejected = security.lastRejectedServerCertificate() != null;
+      boolean clientRejected = security.lastRejection() != null;
       ConnectionFailureHints.hint(e, t, props, security, clientRejected).ifPresent(h -> log.warn("HINT: {}", h));
       try {
         pendingRetry = executor.schedule(() -> attemptConnect(attempt + 1, gen), delay, TimeUnit.MILLISECONDS);
       } catch (RejectedExecutionException ignored) {
         // shutting down
       }
+      // The state stays CONNECTING, so no state event: tell the web pages about the new error, retry
+      // time and rejected server certificate.
+      events.publishEvent(new ConnectionInfoChangedEvent(this));
+    }
+  }
+
+  /**
+   * Runs the next connection attempt now instead of after the back-off, e.g. right after the server
+   * certificate was trusted. Only while the first connection to the current server is being
+   * retried; once a session existed Milo reconnects by itself and reads the trust list on its next
+   * secure channel. The decision is made on the connection thread, which may still be busy with an
+   * attempt.
+   */
+  public void retryNow() {
+    long gen = generation.get();
+    try {
+      executor.execute(() -> {
+        if (running && gen == generation.get() && pendingRetry != null) {
+          cancelPendingRetry();
+          log.info("Retrying the connection to {} now", target.endpointUrl());
+          attemptConnect(1, gen);
+        }
+      });
+    } catch (RejectedExecutionException ignored) {
+      // shutting down
     }
   }
 
@@ -366,6 +391,9 @@ public class OpcUaConnectionManager implements SmartLifecycle {
     nextRetryAt = null;
     selectedEndpoint = null;
     lastEndpoints = List.of();
+    if (security != null) {
+      security.clearPendingRejection();
+    }
     if (serverChanged) {
       // A different server: its first session is not a reconnect, and nothing of the old one applies.
       everConnected = false;
@@ -545,6 +573,7 @@ public class OpcUaConnectionManager implements SmartLifecycle {
     connectedSince = Instant.now();
     lastError = null;
     nextRetryAt = null;
+    security.clearPendingRejection();
 
     List<String> previousNamespaces = namespaceArray;
     Instant previousStartTime = serverStartTime;
@@ -710,6 +739,11 @@ public class OpcUaConnectionManager implements SmartLifecycle {
     return lastError;
   }
 
+  /** The client certificate and trust list; empty until loaded (or if loading failed, see {@link #getLastError()}). */
+  public Optional<ClientSecurity> security() {
+    return Optional.ofNullable(security);
+  }
+
   /**
    * Endpoints offered by the server. With {@code refresh} a new GetEndpoints call is made (works
    * even while not connected); otherwise the result of the last connection attempt is returned.
@@ -727,6 +761,7 @@ public class OpcUaConnectionManager implements SmartLifecycle {
     ConnectionState current = state.get();
     boolean connected = current == ConnectionState.CONNECTED;
     ConnectionTarget t = target;
+    ClientSecurity s = security;
     return new ConnectionInfo(
         current,
         t.endpointUrl(),
@@ -742,6 +777,7 @@ public class OpcUaConnectionManager implements SmartLifecycle {
         reconnects.get(),
         lastError,
         nextRetryAt,
+        s == null ? null : s.pendingRejection(),
         namespaceArray,
         serverStartTime,
         props.endpointUrl(),

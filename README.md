@@ -20,6 +20,7 @@ opcua-demo/
 ├── demo-server/             OPC UA simulator (plain Spring Boot app, no web)
 ├── opcua-client/            the client: connection, discovery, subscription, REST/SSE, UI
 ├── docs/AUTO-DISCOVERY.md   how added/removed nodes are picked up at runtime
+├── docs/DEVICE-DETECTION.md what the standards say about devices, and a detection plan
 ├── docs/PROJECT-STRUCTURE.md what every folder and file is for
 ├── security/                runtime only, git-ignored: certificates, keystores, PKI folders
 ├── data/                    runtime only, git-ignored: discovery cache
@@ -51,12 +52,17 @@ repository root.)
 Open **http://localhost:8080**: a workbench laid out like a desktop OPC UA client (an original
 design, no third-party assets):
 
-* **menu bar and toolbar**: Connect, Disconnect, Discover, Refresh, Read, Copy NodeId, Show in tree,
-  connection state;
+* **menu bar and toolbar**: Connect, Disconnect, Certificates, Discover, Refresh, Read, Copy NodeId,
+  Show in tree, connection state;
 * **Connect dialog** (Connect in the toolbar or the Server menu, or double-click the server in the
   Project panel): enter any endpoint URL, press **Get endpoints** to list what the server offers
   (click one to take over its security policy and mode), choose Anonymous or user name and
   password, and connect. No restart is needed; see [Connecting to another server](#connecting-to-another-server-from-the-web-page);
+* **Certificates** (toolbar, Server menu, Server Diagnostics): this client's certificate (download
+  it for the server's trust list), and the rejected and trusted server certificates with Trust,
+  Delete and Remove trust. When the client rejects a server certificate, a **Certificate
+  validation** prompt shows it and trusts it with one click; see
+  [section 6](#6-secure-mode-and-certificate-trust);
 * **Project** panel (server, endpoint, security, identity) and the **Address Space** tree, loaded
   lazily from Root with an icon per NodeClass; monitored variables carry a green dot. Arrow-key
   navigation and a context menu (Read value, Show in Data Access View, Copy NodeId, Refresh
@@ -66,8 +72,8 @@ design, no third-party assets):
   any column, filter, resize columns (double-click a header edge to reset);
 * **Node Inventory**: every discovered node, with NodeClass chips, browse path, reference and
   TypeDefinition;
-* **Server Diagnostics**: session, subscription (requested and revised), discovery, NamespaceArray
-  and endpoints;
+* **Server Diagnostics**: session (including whether the server certificate is trusted),
+  subscription (requested and revised), discovery, NamespaceArray and endpoints;
 * **Attributes** (all attributes of the node's NodeClass, the Value group updating live) and
   **References** (forward and inverse) of the selected node;
 * **Log** window (level and text filter) and a status bar (connection, monitored items, changes
@@ -88,6 +94,18 @@ every minute. API docs: http://localhost:8080/swagger-ui.html.
 * the endpoints the server offers, with the one in use marked;
 * the NamespaceArray, the last discovery run, and the client's own log (INFO and above), live.
 
+**Devices: http://localhost:8080/devices.html** shows only the devices, without folders,
+configuration and server internals:
+
+* every device the client found (the nearest Object above discovered variables that is not a
+  folder, alarm or state machine; section 4), with its path, type and how many values and
+  properties it has;
+* click a device to open it: the device object's **attributes**, its **properties** (e.g. the
+  nameplate: Manufacturer, Model, SerialNumber) and a **live data** table of its variables with
+  value, unit, quality and source time;
+* monitored values update live from the subscription; the others are read every 5 s while the
+  device is open (**Read now** reads at once); click a variable for all its attributes.
+
 **Docker** (client on port 8080, server on 4840):
 
 ```bash
@@ -97,9 +115,9 @@ CLIENT_PROFILE=secure docker compose up --build      # Basic256Sha256 + SignAndE
 
 `./security` and `./data` are mounted into the containers, so certificates and trust decisions
 survive restarts. In secure mode the first start fails until the server certificate is trusted.
-Move it from `security/client/pki/rejected/certs` to `security/client/pki/trusted/certs` on the
-host; the running client picks it up (section 6). For a throw-away demo you can instead start with
-`OPCUA_TRUST_ALL_SERVER_CERTS=true`.
+The web page asks you to trust it (**Certificate validation** prompt, or **Server → Certificates…**),
+and the running client connects at once (section 6). For a throw-away demo you can instead start
+with `OPCUA_TRUST_ALL_SERVER_CERTS=true`.
 
 | Profile | File | Security | Identity |
 |---|---|---|---|
@@ -122,7 +140,7 @@ flowchart LR
 
   subgraph Client["opcua-client (Spring Boot)"]
     CM["OpcUaConnectionManager<br/>GetEndpoints, endpoint selection,<br/>secure channel, session, backoff"]
-    SEC["ClientSecurity<br/>client cert, PKI trusted/issuer/rejected"]
+    SEC["ClientSecurity + ServerTrustStore<br/>client cert, PKI trusted/issuer/rejected"]
     DS["SensorDiscoveryService<br/>crawl + detection rules"]
     NODES["NodeRegistry<br/>every discovered node"]
     ATTR["NodeAttributeReader<br/>attributes, references, values"]
@@ -133,7 +151,7 @@ flowchart LR
     SSE["SseBroadcaster"]
     API["REST controllers"]
     HEALTH["Health + Micrometer"]
-    UI["index.html (client workbench)<br/>+ client.html (vanilla JS)"]
+    UI["index.html (client workbench)<br/>+ client.html, devices.html (vanilla JS)"]
   end
 
   CM -- "OPC UA binary over TCP" --- AS
@@ -148,7 +166,7 @@ flowchart LR
   SUB -- "Publish responses" --> STORE
   SUB -- "SensorReadingEvent" --> SSE
   ATTR -- "Read / Browse" --> CM
-  API --> NODES & ATTR & REG & STORE & CM & SUB
+  API --> NODES & ATTR & REG & STORE & CM & SUB & SEC
   SSE -- "text/event-stream" --> UI
   API -- JSON --> UI
   HEALTH --> CM & SUB
@@ -230,8 +248,9 @@ connect or restart.
 
 Secure endpoints (Sign, SignAndEncrypt) need certificate trust on both sides, as in
 [section 6](#6-secure-mode-and-certificate-trust). The REST API has no authentication: wherever
-untrusted users can reach the web port, set `opcua.allow-endpoint-change=false`. The dialog then
-shows the settings read-only and the connect, disconnect and reset endpoints answer 403.
+untrusted users can reach the web port, set `opcua.allow-endpoint-change=false` and
+`opcua.allow-trust-list-change=false`. The Connect dialog then shows the settings read-only, the
+Certificates dialog cannot change the trust list, and the changing endpoints answer 403.
 
 ---
 
@@ -297,8 +316,9 @@ Objects folder):
   Depth is limited by `max-depth`. These parts can still be browsed in the tree and read with
   `GET /api/nodes/{nodeId}`; to put them in the inventory as well, add them to `browse-roots`
   (e.g. `["i=85", "i=86"]`) and set `skip-namespace-zero: false`.
-* **HasProperty children are never monitored.** They are read as metadata of their parent
-  (EngineeringUnits, EURange).
+* **Properties are never monitored.** HasProperty children are read as metadata of their parent
+  (EngineeringUnits, EURange). A PropertyType variable reached through another reference (a
+  DI-style `Identification` folder that Organizes the nameplate) is listed, but not monitored.
 
 Discovery and monitoring are separate: the rules below only decide which **Variables** get a
 MonitoredItem; they never decide what is discovered. Variables are classified after the crawl
@@ -362,6 +382,40 @@ Subtrees can be skipped with `exclude-paths` globs (`Objects/ComplianceNodes`, `
 Design, threading, configuration and a step-by-step check are in
 **[docs/AUTO-DISCOVERY.md](docs/AUTO-DISCOVERY.md)**.
 
+### Devices
+
+OPC UA has no general "device" flag (only the DI companion specification has a `DeviceType`,
+which neither the demo server nor Prosys' free edition uses), so `GET /api/devices` and the
+Devices page group the inventory by structure (`DeviceIndex`):
+
+1. A node below a Variable is metadata of that variable (EngineeringUnits, EURange, TrueState,
+   Prosys' simulation settings) and belongs to no device.
+2. For every other Variable, discovery's parents are searched upwards over **all** of them, not
+   only the shortest path. **Folders** (FolderType and subtypes) and the DI groups
+   **ParameterSet** and **MethodSet** are passed through; the **nearest other Object is the
+   device**. SupplyTemp belongs to AHU1 although discovery met it below `Favorites` first; a
+   Prosys DI device owns `ParameterSet/CHWFlowRate`; Pump1 owns `Motor/RPM` through the Motor folder.
+3. **Alarms, conditions and state machines** (subtypes of BaseEventType and StateMachineType, from
+   the server's ObjectTypeTree) and paths in `opcua.devices.exclude-paths` (default:
+   `Objects/ServerControl`, Prosys' simulation controls) are never devices, and nothing inside them
+   belongs to one.
+
+A device's variables are split into **properties** (PropertyType or HasProperty, e.g. a nameplate)
+and **values**. Variables below folders only (Config/PollRate, Prosys' Simulation folder) belong to
+no device; the list counts them as `variablesOutsideDevices`, and they stay on the other pages.
+On the demo server the devices are AHU1, Zone3 and TT-101 (Device_1001 owns no variable itself).
+
+The server's ObjectTypeTree is read once per session on a background thread, and a request waits
+for it at most 3 s (Milo reads it with one Browse per type, which takes minutes on a slow or
+overloaded server). Until it has arrived, folders, alarms and state machines are recognised by
+type name only (`...FolderType`, DI's `FunctionalGroupType`, `...EventType`, `...ConditionType`,
+`...AlarmType`, `...StateMachineType`): the list says `typeTreeLoaded: false`, and the Devices page
+asks again every 5 s until the full rule applies. Value reads use the DataTypeTree the same way.
+
+What the OPC UA standards define for telling devices, their properties and their variables apart
+(core Part 3, DI's `DeviceSet`, Machinery's `Machines`, nameplate interfaces), a plan to detect
+devices that way, and its limits are in [docs/DEVICE-DETECTION.md](docs/DEVICE-DETECTION.md).
+
 **Server restarts and changed NodeIds.**
 
 * **Namespace index changes** (`ns=3` becomes `ns=5`) need nothing. NodeIds are kept with their
@@ -402,6 +456,7 @@ opcua:
   session-timeout-ms: 120000
   identity: { type: anonymous, username: , password: }   # type: anonymous | username
   allow-endpoint-change: true      # the Connect dialog may point the client at another server
+  allow-trust-list-change: true    # the Certificates dialog may trust/untrust server certificates
   connection-file: ./data/connection.json  # the server chosen there, remembered without password
   reconnect: { initial-delay-ms: 1000, max-delay-ms: 30000 }
   discovery:
@@ -421,6 +476,8 @@ opcua:
     live-values-only: false        # true: keep only numeric/boolean variables whose value is updating
     live-value-window: 5s          # how long a newly found variable is watched for a change
   subscription: ...                # see below
+  devices:
+    exclude-paths: [Objects/ServerControl]  # Objects that are never devices, with everything below them
 ```
 
 All properties are validated at startup (`@Validated` records). An invalid combination, such as
@@ -473,6 +530,45 @@ With `Sign` or `SignAndEncrypt`, both applications authenticate each other with 
   `issuer/certs`, `issuer/crl` and `rejected/certs`. They are watched, so changes apply without a
   restart.
 
+### What the client checks
+
+Every server certificate goes through Milo's `DefaultClientCertificateValidator`:
+
+* **Trust**: the certificate, or the CA that issued it, must be in the trust list. An unknown
+  certificate fails with `Bad_SecurityChecksFailed` (with a known but untrusted CA:
+  `Bad_CertificateUntrusted`), and the whole chain the server sent is put in `rejected/certs`.
+* **ApplicationUri**: the URI in the certificate's SubjectAltName must equal the server's
+  ApplicationUri (`Bad_CertificateUriInvalid`, also for a trusted certificate).
+* For CA-issued certificates also validity, key usage and revocation (CRLs in the `crl` folders).
+  A mismatching host name and an expired trusted self-signed certificate are only logged as
+  warnings (Milo's default checks).
+
+A failure is reported in `GET /api/connection` as `rejectedServerCertificate`: the certificate,
+the reason (StatusCode), a hint, and `canTrust`, which is true when trusting the certificate fixes
+the failure. It stays until a session is activated, the server is changed, or the certificate is
+trusted.
+
+### Trusting a server certificate
+
+* **Web page** (`index.html`): after a rejection the **Certificate validation** prompt opens with
+  the certificate's name, Application URI, host names, validity and SHA-1 thumbprint. Compare the
+  thumbprint with the one the server shows (Prosys: Certificates tab; demo server: its log), then
+  click **Trust server certificate**. The client connects at once, without waiting for the next
+  back-off step. **Not now** closes the prompt for this certificate in this browser tab.
+* **Server → Certificates…** (also in the toolbar and in Server Diagnostics) lists this client's
+  certificate (with **Download certificate (.der)** for the server's trust list), the rejected
+  server certificates (**Trust**, **Delete**), the trusted ones (**Remove trust**: back to
+  rejected; an open session stays, the next new connection is refused) and the CA certificates of
+  the issuer list. A click on a row shows all details.
+* **REST**: `POST /api/certificates/trust` with `{"thumbprint": "..."}` (section 8).
+* **By hand**: move the file from `security/client/pki/rejected/certs` to
+  `security/client/pki/trusted/certs`. The watcher picks it up, and the next retry connects.
+
+For a certificate issued by a CA, **Trust** also puts the CA certificates of the chain the server
+sent into `issuer/certs`. If the server does not send its CA, the prompt cannot trust it
+(`canTrust=false`): put the CA certificate into `issuer/certs` (or `trusted/certs`, to trust
+everything that CA issues) first.
+
 ### First secure connection to the demo server
 
 ```bash
@@ -488,22 +584,36 @@ java -jar opcua-client/target/opcua-client-1.0.0-SNAPSHOT.jar --spring.profiles.
    client logs:
 
    ```
-   WARN  ClientSecurity : Server certificate 'CN=OPC UA Demo Sensor Server,...' [SHA-1 3b73...] is NOT trusted by this client (Bad_SecurityChecksFailed). It was saved to security/client/pki/rejected/certs. If you trust this server, move the file to security/client/pki/trusted/certs ...
+   WARN  ClientSecurity : Server certificate 'CN=OPC UA Demo Sensor Server,...' [SHA-1 3b73...] was rejected by this client (Bad_SecurityChecksFailed). This client does not trust the server certificate. Compare its SHA-1 thumbprint with the one the server shows, then trust it: Server > Certificates... in the web UI, POST /api/certificates/trust, or move the file from ...\pki\rejected\certs to ...\pki\trusted\certs ...
    WARN  OpcUaConnectionManager : Connection attempt 1 to opc.tcp://localhost:4840/demo failed: Bad_SecurityChecksFailed. Retrying in 1000 ms.
    ```
 
-   Compare the thumbprint with the server's log or with `GET /api/endpoints`
-   (`serverCertificateThumbprint`), then move the file:
+   Open `http://localhost:8080/`: the **Certificate validation** prompt shows the server
+   certificate. Compare the thumbprint with the server's log (or `serverCertificateThumbprint` in
+   `GET /api/endpoints`) and click **Trust server certificate**. Without the browser:
 
    ```bash
-   mv security/client/pki/rejected/certs/*.der security/client/pki/trusted/certs/
+   curl -s localhost:8080/api/connection | grep -o '"thumbprint":"[0-9a-f]*"' | head -1
+   curl -s -X POST localhost:8080/api/certificates/trust -H 'Content-Type: application/json' \
+        -d '{"thumbprint":"3b73d3f69c160c9b37c3881eaa29acfb3c027aa9"}'
    ```
 
-   The next retry connects. No restart is needed. The integration test
+   The client connects at once. No restart is needed. The integration test
    `SecureUsernameConnectionIT` automates this step.
 
 `trust-all-server-certs: true` skips step 2 and warns once per certificate. Use it only for
 experiments.
+
+### Secure connection to Prosys OPC UA Simulation Server
+
+1. **Connect…** → `opc.tcp://<machine>:53530/OPCUA/SimulationServer`, **Get endpoints**, pick
+   `Basic256Sha256` / `SignAndEncrypt` (or `Sign`), identity as configured in Prosys.
+2. Both sides must trust each other; the first attempts fail until they do, in either order:
+   * **Prosys trusts the client**: in Prosys' **Certificates** tab, select the rejected
+     `SensorDemoClient` certificate and trust it (its thumbprint is in **Server → Certificates…**,
+     where **Download certificate (.der)** also gives you the file).
+   * **The client trusts Prosys**: the **Certificate validation** prompt opens; compare the
+     thumbprint with the one in Prosys' Certificates tab and click **Trust server certificate**.
 
 ---
 
@@ -532,8 +642,9 @@ opcua:
 1. Start the client once. Kepware rejects the unknown certificate (`Bad_SecurityChecksFailed`). In
    the **OPC UA Configuration Manager → Trusted Clients**, select `SensorDemoClient` and click
    **Trust**. Alternatively import `security/client/client-certificate.der`.
-2. Trust Kepware's certificate on the client: move it from `security/client/pki/rejected/certs`
-   to `security/client/pki/trusted/certs` (section 6).
+2. Trust Kepware's certificate on the client: the **Certificate validation** prompt of the web
+   page, **Server → Certificates…**, or by hand from `security/client/pki/rejected/certs` to
+   `security/client/pki/trusted/certs` (section 6).
 3. User name logins are checked against Kepware's user management. Anonymous access is a project
    property (*OPC UA → Allow anonymous login*).
 4. Kepware advertises the endpoint with its machine name. `rewrite-endpoint-url: true` (default)
@@ -575,14 +686,17 @@ All JSON. NodeIds in paths must be **URL-encoded**
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/connection` | state, endpoint, target (`configuredEndpointUrl`, `targetSource`: configuration or web UI, `defaultEndpointUrl`), security, session, NamespaceArray, server start time (`serverStartTime`), subscription (requested and revised) |
+| GET | `/api/connection` | state, endpoint, target (`configuredEndpointUrl`, `targetSource`: configuration or web UI, `defaultEndpointUrl`), security, session, NamespaceArray, server start time (`serverStartTime`), `rejectedServerCertificate` (set while the client does not accept the server certificate; see section 6), subscription (requested and revised) |
 | GET | `/api/endpoints?refresh=false&url=` | endpoints from GetEndpoints (`refresh=true` calls the server again); with `url=opc.tcp://...` those of any other server, as the Connect dialog lists them |
 | POST | `/api/connection/connect` | connect to another server or with other settings: `{"endpointUrl", "securityPolicy", "securityMode", "identityType", "username", "password"}` (identityType `anonymous` or `username`); 202, progress in `/api/connection`; 400 for an invalid combination, 403 if `allow-endpoint-change=false` |
 | POST | `/api/connection/disconnect` | close the session and stay disconnected until the next connect or restart |
 | POST | `/api/connection/reset` | connect to the configured `endpoint-url` again and forget the remembered server |
 | POST | `/api/discovery/run` | crawl again; returns the summary and the updated subscription |
 | GET | `/api/discovery` | last summary, where the sensors came from (cache or discovery), `changeDetection` (rescan schedule, model change events) |
-| GET | `/api/nodes?nodeClass=&q=&monitored=&limit=1000` | the **node inventory**: every discovered node (any NodeClass) with path, parent, reference, TypeDefinition and whether it is monitored; `total`, `matched` and counts `byClass` |
+| GET | `/api/nodes?nodeClass=&q=&monitored=&limit=1000` | the **node inventory**: every discovered node (any NodeClass) with path, parent (`parentNodeIds`: all of them when it is reachable on several paths), reference, TypeDefinition (name and `typeDefinitionId`) and whether it is monitored; `total`, `matched` and counts `byClass` |
+| GET | `/api/devices` | the **devices** (section 4): NodeId, name, path, type, number of `values`, `monitored` values and `properties`; `variablesOutsideDevices` counts the variables of no device; `typeTreeLoaded` is false while devices are still told apart by type names (server type definitions not read yet) |
+| GET | `/api/devices/{nodeId}` | one device: its object's attributes, its `properties` and data `values`, each with unit, range, access level, monitoring state and a value read fresh in one batched Read (`readError` and the last monitored values when the read fails, e.g. while disconnected); 404 for a node that is no device |
+| GET | `/api/devices/{nodeId}/values` | fresh values of all of a device's variables in one batched Read (maxAge 0), by NodeId; 503 when not connected |
 | GET | `/api/nodes/{nodeId}` | **all attributes** of the node's NodeClass (one Read, maxAge 0), formatted (AccessLevel flags, ValueRank names, DataType name and id, DataTypeDefinition fields), plus the value, where discovery found it and its MonitoredItem state. Works for any node, discovered or not; 404 if the server does not know it. |
 | GET | `/api/nodes/{nodeId}/references` | forward **and** inverse references, with reference type, target NodeClass and TypeDefinition names |
 | GET | `/api/nodes/{nodeId}/value` | fresh Read of Value with DataType, StatusCode and both timestamps |
@@ -592,7 +706,12 @@ All JSON. NodeIds in paths must be **URL-encoded**
 | GET | `/api/sensors/{nodeId}/history?limit=100` | readings received by the subscription, newest first |
 | GET | `/api/browse?nodeId=i=85` | one level of the address space (for the tree) |
 | GET | `/api/client-log?limit=200` | the client's recent log lines (INFO and above, Milo warnings), oldest first; at most 500 kept |
-| GET | `/api/stream` | SSE: `snapshot`, `reading`, `connection`, `sensors` (only when the set changed: `added`, `removed`, `changed`, `trigger`), `log`, `keepalive` (every 15 s) |
+| GET | `/api/certificates` | the client certificate, the `trusted`, `issuers` and `rejected` server certificates (thumbprint, names, validity, Application URI, host names), `pendingRejection` (the server certificate rejected at the last attempt), `trustAllServerCerts`, `changesAllowed` and the PKI folders |
+| GET | `/api/certificates/client` | the client certificate as a DER file (`application/pkix-cert`), to import into a server's trust list |
+| POST | `/api/certificates/trust` | trust a rejected server certificate: `{"thumbprint": "<SHA-1, 40 hex digits>"}` (JSON only; 415 otherwise); CA certificates of its chain go to the issuer list; a waiting connection attempt runs at once. 400 invalid thumbprint, 404 unknown, 403 if `allow-trust-list-change=false` |
+| DELETE | `/api/certificates/trusted/{thumbprint}` | remove a server certificate from the trust list (it moves back to `rejected`; an open session stays) |
+| DELETE | `/api/certificates/rejected/{thumbprint}` | delete a rejected certificate (the next attempt to that server rejects it again) |
+| GET | `/api/stream` | SSE: `snapshot`, `reading`, `connection` (also after every failed connection attempt), `sensors` (only when the set changed: `added`, `removed`, `changed`, `trigger`), `log`, `keepalive` (every 15 s) |
 | GET | `/actuator/health`, `/actuator/metrics/...` | see section 9 |
 
 Errors use one format, with the OPC UA StatusCode when there is one:
@@ -725,16 +844,25 @@ Micrometer meters (`/actuator/metrics/<name>`): `opcua.notifications.received`,
 **`Bad_SecurityChecksFailed` / `Bad_CertificateUntrusted`.** One side does not trust the other's
 certificate. Read the client log:
 
-* `Server certificate ... is NOT trusted by this client`: the **client** rejected the server.
-  Move the file from `security/client/pki/rejected/certs` to `security/client/pki/trusted/certs`.
-* Otherwise the **server** rejected the client. Trust the client certificate there: Kepware via
+* `Server certificate ... was rejected by this client` (and `rejectedServerCertificate` in
+  `GET /api/connection`): the **client** rejected the server. Trust it in the web page's prompt
+  or **Server → Certificates…** (section 6).
+* Otherwise the **server** rejected the client. Trust the client certificate there (download it
+  from **Server → Certificates…** or `GET /api/certificates/client`): Prosys in its
+  *Certificates* tab; Kepware via
   *OPC UA Configuration Manager → Trusted Clients → Trust*; the demo server via
   `security/server/pki/rejected/certs` → `trusted/certs` when `demo.auto-trust-clients=false`. The
   client logs a `HINT:` line saying which case applies.
 * `Bad_CertificateUriInvalid`: `opcua.application-uri` differs from the URI in the client
   certificate. Delete `security/client/client-keystore.pfx` to regenerate it. (The server then sees
   a new certificate, which it must trust again.)
+* `Bad_CertificateUriInvalid` in `rejectedServerCertificate` (`canTrust=false`): the *server's*
+  certificate was issued for another ApplicationUri than the server reports. Trusting does not
+  help; the server needs a matching certificate.
 * `Bad_CertificateTimeInvalid`: the clocks differ, or a certificate has expired.
+* A CA-issued server certificate that cannot be trusted from the prompt: the server does not send
+  its CA certificate. Put it into `security/client/pki/issuer/certs`, then trust the server
+  certificate.
 
 **`Bad_IdentityTokenRejected` / `Bad_UserAccessDenied`.** The session was created but
 ActivateSession refused the user: wrong user name or password, the user is unknown to the server,
@@ -803,12 +931,31 @@ the demo server).
     arrays and structures.
   * `NodeRegistryTest`: every NodeClass kept and counted, a node reached twice listed once, a
     replacement forgets removed nodes.
+  * `DeviceIndexTest`: the device rule: the nearest non-folder Object over all parents (a
+    variable met below Favorites first still belongs to AHU1), ParameterSet and folders passed
+    through, properties told apart, variables below folders only, alarms, state machines and
+    excluded paths belong to no device, cycles end.
+  * `DeviceServiceTest`: while the ObjectTypeTree is not read yet, folders (`...FolderType`,
+    `FunctionalGroupType`), alarms and state machines are recognised by type name.
+  * `TypeTreesTest`: a type tree is waited for at most the limit and read only once meanwhile, a
+    failed read is retried only after 30 s, another client or a reset reads it again.
+  * `AddressSpaceCrawlerTest`: a PropertyType variable is a property whichever reference reached
+    it, so it is never monitored.
   * `NodeIdMapperTest`: expanded-form round trip for all identifier types, namespace index changes,
     invalid input.
   * `ConnectionTargetTest`: the names the Connect dialog sends (policy name or URI, mode,
     identity), invalid combinations, masked password, same-server comparison, and the remembered
     file without password.
   * `RingBufferTest`.
+  * `ServerTrustStoreTest`, with Milo's validator: an unknown certificate is quarantined with
+    `Bad_SecurityChecksFailed` and accepted as soon as it is trusted (no restart); trusting twice,
+    removing trust (back to rejected), deleting; a certificate quarantined again after trusting is
+    not listed; a CA-issued certificate is trusted together with its CA (into the issuer list);
+    an unknown CA; unknown thumbprints.
+  * `CertificateInfoTest`: names, SubjectAltName entries, key, validity at a given time,
+    self-signed or CA-issued, and the thumbprint equal to Milo's.
+  * `CertificateServiceTest`: thumbprints with colons, spaces or upper case are accepted, anything
+    else is a 400.
 * **Integration tests** (Failsafe, `*IT`). They start the demo server in-process on a free port
   with a short communication-error cycle (3 s of every 8 s). They set
   `include-all-variables=false`, so the detection rules and their negatives stay under test:
@@ -820,6 +967,8 @@ the demo server).
     * REST with encoded NodeIds, health, metrics and rediscovery;
     * the node API: an inventory with several NodeClasses, the monitored filter, all attributes of
       a Variable and of an Object, forward and inverse references, 404 for an unknown node;
+    * the device API: devices AHU1, Zone3 and TT-101 only, SupplyTemp in AHU1 although met below
+      Favorites first, fresh values of monitored and unmonitored variables (Setpoint), 404 for a folder;
     * sensors added at runtime are discovered and monitored, both with a GeneralModelChangeEvent
       and silently (found by the periodic rescan), and disappear again when deleted;
     * a server stop and restart, followed by reconnect and a recreated subscription.
@@ -833,8 +982,11 @@ the demo server).
     Invalid requests are rejected with 400, and the password appears neither in the remembered
     file, nor in the API, nor in the log.
   * `SecureUsernameConnectionIT` (Basic256Sha256/SignAndEncrypt/username): the server certificate
-    is rejected first, the test moves it from `rejected` to `trusted`, then the client connects,
-    discovers the sensors and receives values, and the password does not appear in the API.
+    is rejected first and reported in `/api/connection` and `/api/certificates`; the test trusts
+    it with `POST /api/certificates/trust`, and the client connects before the next scheduled
+    retry, discovers the sensors and receives values, and the password does not appear in the
+    API. Also: the client certificate download, removing and restoring trust while connected,
+    and 400/404/415 for invalid requests.
 
 ---
 
@@ -843,8 +995,8 @@ the demo server).
 **Simplifications**
 * One subscription for all sensors, and the readings history is in memory only (lost on restart).
 * No authentication on the REST API or the web page.
-* Self-signed certificates only. CA-signed chains work through the `issuer` folder but are not
-  tested.
+* Self-signed certificates are tested end to end. CA-issued server certificates are covered by
+  `ServerTrustStoreTest` (trusting one with its CA), but not against a real server.
 * The demo server auto-trusts clients and keeps users in configuration (demo convenience,
   clearly logged).
 * After the first connection the reconnect timing is Milo's. `opcua.reconnect.*` governs only the
@@ -878,8 +1030,18 @@ the demo server).
     resets it.
 * **Security**:
   * `FileBasedTrustListManager` + `FileBasedCertificateQuarantine` +
-    `DefaultClientCertificateValidator(trustList, quarantine)`.
+    `DefaultClientCertificateValidator(trustList, quarantine)`, wrapped by `ServerTrustStore`.
   * The issuer folder is named `issuer` (not `issuers`).
+  * The 2-argument validator uses `ValidationCheck.NO_OPTIONAL_CHECKS`: only the ApplicationUri
+    check of the optional ones is enforced; hostname and the expiry of a trusted self-signed
+    certificate are only logged. Only a failed trust check quarantines, and then the whole chain.
+  * `addTrustedCertificate` / `removeTrustedCertificate` / `addIssuerCertificate` change the
+    in-memory list at once (the folder watcher re-syncs later). The quarantine reads its folder on
+    every call and does **not** name files by thumbprint, so certificates are matched by decoding
+    them.
+  * The client validates the server certificate once per new secure channel (OpenSecureChannel)
+    and again at CreateSession (with the server's ApplicationUri); channel renewals do not
+    validate again.
   * The server uses `DefaultApplicationGroup`, `DefaultCertificateManager`,
     `KeyStoreCertificateStore` and `RsaSha256CertificateFactory`.
 * **Server**: `OpcUaServer(config, transportFactory)` with `OpcTcpServerTransport`; namespaces

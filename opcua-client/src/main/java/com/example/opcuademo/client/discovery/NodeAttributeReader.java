@@ -13,16 +13,19 @@ import com.example.opcuademo.client.model.ReferenceInfo;
 import com.example.opcuademo.client.subscription.DataValueMapper;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.milo.opcua.sdk.client.OpcUaClient;
 import org.eclipse.milo.opcua.sdk.core.WriteMask;
 import org.eclipse.milo.opcua.sdk.core.typetree.DataType;
+import org.eclipse.milo.opcua.sdk.core.typetree.DataTypeTree;
 import org.eclipse.milo.opcua.stack.core.AttributeId;
 import org.eclipse.milo.opcua.stack.core.NamespaceTable;
 import org.eclipse.milo.opcua.stack.core.StatusCodes;
@@ -67,14 +70,16 @@ public class NodeAttributeReader {
 
   private final OpcUaConnectionManager connection;
   private final OpcUaClientProperties.Discovery config;
+  private final TypeTrees typeTrees;
   /** Names of data types, reference types and type definitions, by expanded NodeId. */
   private final Map<String, String> names = new ConcurrentHashMap<>();
   private volatile DataValueMapper.Decoder decoder;
   private volatile OpcUaClient decoderClient;
 
-  public NodeAttributeReader(OpcUaConnectionManager connection, OpcUaClientProperties props) {
+  public NodeAttributeReader(OpcUaConnectionManager connection, OpcUaClientProperties props, TypeTrees typeTrees) {
     this.connection = connection;
     this.config = props.discovery();
+    this.typeTrees = typeTrees;
   }
 
   /**
@@ -225,6 +230,48 @@ public class NodeAttributeReader {
     } catch (UaException e) {
       throw OpcUaServiceException.of("Read of " + key, e);
     }
+  }
+
+  /**
+   * The Value attributes of many nodes, read with maxAge 0 in as few Read calls as the read batch
+   * size allows, each with its DataType's name. Keyed by the NodeIds as given; a node that fails,
+   * e.g. Bad_NodeIdUnknown, is returned with that StatusCode.
+   */
+  public Map<String, DataValueDto> readValues(List<String> nodeIds) {
+    OpcUaClient client = connection.requireClient();
+    NamespaceTable namespaces = client.getNamespaceTable();
+    List<String> keys = new ArrayList<>(new LinkedHashSet<>(nodeIds));
+    List<NodeId> ids = keys.stream().map(k -> NodeIdMapper.toNodeId(k, namespaces)).toList();
+    DataValue[] values = new DataValue[keys.size()];
+    NodeId[] dataTypes = new NodeId[keys.size()];
+    int perCall = Math.max(1, config.readBatchSize() / 2); // two attributes per node
+    for (int from = 0; from < ids.size(); from += perCall) {
+      int to = Math.min(ids.size(), from + perCall);
+      List<ReadValueId> reads = new ArrayList<>(2 * (to - from));
+      for (NodeId id : ids.subList(from, to)) {
+        reads.add(new ReadValueId(id, AttributeId.Value.uid(), null, QualifiedName.NULL_VALUE));
+        reads.add(new ReadValueId(id, AttributeId.DataType.uid(), null, QualifiedName.NULL_VALUE));
+      }
+      try {
+        DataValue[] results = client.read(0.0, TimestampsToReturn.Both, reads).getResults();
+        for (int i = from; i < to; i++) {
+          int at = 2 * (i - from);
+          values[i] = results[at];
+          dataTypes[i] = valueOf(results[at + 1], NodeId.class);
+        }
+      } catch (UaException e) {
+        throw OpcUaServiceException.of("Read of " + (to - from) + " values", e);
+      }
+    }
+    Map<NodeId, String> typeNames = names(client, Arrays.stream(dataTypes).filter(Objects::nonNull).toList());
+    DataValueMapper.Decoder decoder = decoder(client);
+    Map<String, DataValueDto> result = new LinkedHashMap<>();
+    for (int i = 0; i < keys.size(); i++) {
+      String key = NodeIdMapper.toExpandedString(ids.get(i), namespaces);
+      String typeName = dataTypes[i] == null ? null : typeNames.get(dataTypes[i]);
+      result.put(keys.get(i), DataValueMapper.toDto(key, typeName, values[i], decoder));
+    }
+    return result;
   }
 
   // region attributes
@@ -474,13 +521,16 @@ public class NodeAttributeReader {
 
   /**
    * Readable names of data types, reference types and type definitions: from the well-known names,
-   * the client's DataTypeTree, a cache, and finally one batched Read of the BrowseNames of the rest.
+   * the client's DataTypeTree (if it is read within {@link TypeTrees#WAIT}), a cache, and finally
+   * one batched Read of the BrowseNames of the rest.
    * A NodeId whose name cannot be read is named by its parseable form.
    */
   private Map<NodeId, String> names(OpcUaClient client, Collection<NodeId> ids) {
     NamespaceTable namespaces = client.getNamespaceTable();
     Map<NodeId, String> result = new LinkedHashMap<>();
     List<NodeId> unknown = new ArrayList<>();
+    DataTypeTree dataTypes = null;
+    boolean dataTypesAsked = false;
     for (NodeId id : new LinkedHashSet<>(ids)) {
       if (id == null || id.isNull()) {
         continue;
@@ -491,7 +541,11 @@ public class NodeAttributeReader {
       } else if (WellKnownNodes.isKnown(id)) {
         result.put(id, WellKnownNodes.name(id));
       } else {
-        String fromTree = dataTypeTreeName(client, id);
+        if (!dataTypesAsked) { // waits at most TypeTrees.WAIT; without the tree the BrowseNames are read below
+          dataTypes = typeTrees.dataTypes(client, TypeTrees.WAIT).orElse(null);
+          dataTypesAsked = true;
+        }
+        String fromTree = dataTypeTreeName(dataTypes, id);
         if (fromTree != null) {
           result.put(id, fromTree);
         } else {
@@ -522,11 +576,14 @@ public class NodeAttributeReader {
     return result;
   }
 
-  private static String dataTypeTreeName(OpcUaClient client, NodeId id) {
+  private static String dataTypeTreeName(DataTypeTree dataTypes, NodeId id) {
+    if (dataTypes == null) {
+      return null;
+    }
     try {
-      DataType type = client.getDataTypeTree().getDataType(id);
+      DataType type = dataTypes.getDataType(id);
       return type != null && type.getBrowseName() != null ? type.getBrowseName().name() : null;
-    } catch (UaException | RuntimeException e) {
+    } catch (RuntimeException e) {
       return null;
     }
   }

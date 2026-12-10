@@ -1,0 +1,504 @@
+# Telling devices, their properties and their variables apart
+
+This document collects what the OPC UA standards say about recognising, in any server's address
+space:
+
+* which Objects are **devices**,
+* which nodes are a device's **properties** (nameplate, identification, settings), and
+* which nodes are its **variables** (measurements, parameters, process data),
+
+and turns it into a detection algorithm and an implementation plan for this client.
+
+> **Status:** reference and plan. The client today uses the simpler structure rule described in
+> [README §4, "Devices"](../README.md#devices); nothing in section 7 is implemented yet.
+
+* [1. In short](#1-in-short)
+* [2. Words used](#2-words-used)
+* [3. What the standards say](#3-what-the-standards-say)
+* [4. Detection algorithm](#4-detection-algorithm)
+* [5. Applied to the servers in this project](#5-applied-to-the-servers-in-this-project)
+* [6. Limits](#6-limits)
+* [7. Implementation plan for this client](#7-implementation-plan-for-this-client)
+* [8. Sources](#8-sources)
+
+---
+
+## 1. In short
+
+| Question | Standard answer | Strength |
+|---|---|---|
+| Is this Variable a **property** or a **data variable**? | Property: reached with **HasProperty**, type **PropertyType**, always a leaf. Data variable: reached with **HasComponent**, type **BaseDataVariableType** or a subtype. | Firm rule of the core specification (Part 3). Works on every server. |
+| Is this Object only a **group**? | Type **FolderType** or a subtype (DI's FunctionalGroupType too); the standard containers **ParameterSet**, **MethodSet** (DI) and **SignalSet** (PA-DIM). | Firm for FolderType; container names come from companion specifications. |
+| Is this Object **server infrastructure**? | Type **ServerType** (Server), **AliasNameCategoryType** (Aliases), subtypes of **BaseEventType** and **StateMachineType**; the Types and Views folders. | Firm: these types are defined by the core specification. |
+| Is this Object a **device**? | The core specification has **no device marker**. Companion specifications give two standard entry points: **DI `DeviceSet`** (devices are instances of subtypes of DI **ComponentType**) and **Machinery `Machines`**. Nameplate **interfaces** and an **Identification** group mark devices anywhere. | Firm where the server implements DI or Machinery; otherwise a fallback is needed. |
+
+So a client can extract devices dynamically by checking the strongest markers first and falling
+back to the structure rule this client already uses (section 4). It cannot be exact on every
+server: OPC UA lets a server model its data however it likes, and a device can only be found if
+its structure or types say so somewhere. Section 6 lists where it works, where it guesses and
+where it fails; a per-server setting (rule 0) covers servers whose model says nothing.
+
+---
+
+## 2. Words used
+
+| Word | Meaning |
+|---|---|
+| **Object** | A node that stands for a thing: a device, a part, a folder, the server itself. |
+| **Variable** | A node that holds a value. It is either a *Property* or a *DataVariable*. |
+| **Property** | A Variable that describes its parent (Manufacturer, SerialNumber, EngineeringUnits). |
+| **DataVariable** | A Variable that is part of its parent's content (Temperature, Power, a parameter). |
+| **TypeDefinition** | The type of an Object or Variable, linked with the *HasTypeDefinition* reference. Every Object and Variable has exactly one. |
+| **HasSubtype** | Links a type to its subtypes. "X is a subtype of Y" is found by following it. |
+| **Folder** | An Object of type FolderType: it only groups other nodes. |
+| **Interface** | An ObjectType that a node "implements", linked with *HasInterface* (e.g. the nameplate interfaces of DI). |
+| **AddIn** | An Object that adds a feature to its parent, linked with *HasAddIn* (e.g. Machinery's Identification). |
+| **Namespace** | Every NodeId belongs to a namespace URI. Namespace 0 (`http://opcfoundation.org/UA/`) holds what the core specification defines. |
+
+---
+
+## 3. What the standards say
+
+Quotes are verbatim from the specification pages unless marked *(summary)*.
+
+### 3.1 Property or data variable
+
+This is a firm rule of the core specification and the most useful one: it needs no companion
+specification.
+
+| | **Property** | **DataVariable** |
+|---|---|---|
+| Reached with | **HasProperty** (`i=46`): a Property "shall be the TargetNode of at least one HasProperty Reference" and "shall not be the TargetNode of any HasComponent Reference" (Part 3 §5.6.3) | **HasComponent** (`i=47`): "a HasComponent Reference pointing to a Variable Node identifies it as a DataVariable" (Part 3 §5.6.4) |
+| TypeDefinition | **PropertyType** (`i=68`): "all Properties shall point to the PropertyType" (Part 3 §5.6.3); "It is not allowed to subtype this VariableType" (Part 5 §7.3) | **BaseDataVariableType** (`i=63`) or a subtype (Part 5 §7.4), e.g. **DataItemType** (`i=2365`), **AnalogItemType** (`i=2368`) |
+| Children | None: "Properties are the leaf of any hierarchy" (Part 3 §5.6.3); "Properties are not allowed to have Properties" (Part 3 §4.5.2) | Only when complex: "DataVariables may have additional DataVariables, but only if they are complex" (Part 3 §4.5.3) |
+| Meaning | "Properties are used to define the characteristics of Nodes" (Part 3 §5.6.3) | "DataVariables represent the content of an Object" (Part 3 §4.5.3) |
+
+Data Access (Part 8 §3.1.1) describes DataItems as "live automation data, that is, data that
+represents currently valid information"; an AnalogItem is a "DataItem that represents
+continuously-variable physical quantities" (§3.1.2). Their EngineeringUnits and EURange are
+Properties of the variable.
+
+**Consequence:** the children of a variable (EngineeringUnits, EURange, a structure's fields,
+Prosys' ValueSimulation) belong to that variable, never directly to the device.
+
+### 3.2 Folder or object with meaning
+
+* **FolderType** (`i=61`): "Instances of this ObjectType are used to organise the AddressSpace into
+  a hierarchy of Nodes" (Part 5 §6.6); they "have no other semantic than organizing of the
+  AddressSpace" (Part 3 §5.5.3). Subtypes count as folders too.
+* **Organizes vs HasComponent:** "HasComponent References identify the DataVariables, the Methods
+  and Objects contained in the Object", while Organizes "should be used only for Objects of the
+  ObjectType FolderType" (Part 3 §5.5.1). Because that is a *should*, Organizes alone is not a
+  reliable folder marker; the TypeDefinition is.
+* **BaseObjectType** (`i=58`) is the fallback type: "Servers should avoid using this ObjectType and
+  use a more specific type, if possible" (Part 5 §6.2). Many servers still use it for everything,
+  so it says nothing either way.
+* **Standard containers** (companion specifications, section 3.4): DI's **ParameterSet** and
+  **MethodSet** are "standard containers for systems that have a flat list of Parameters or
+  Methods with unique names" (DI §4.3); DI's **FunctionalGroupType** is a subtype of FolderType,
+  "used to structure Nodes like Properties, Parameters and Methods according to their application"
+  (DI §4.4.1); PA-DIM's **SignalSet** is "a container object for the process variables of the
+  device" (PA-DIM §7.1.2).
+
+### 3.3 Server infrastructure
+
+The core specification describes its standard nodes as "standardised instances used for
+diagnostics or as entry points to server-specific Nodes" (Part 5, Scope). They can be recognised
+by type, so no NodeId or namespace rule is needed:
+
+| Node | TypeDefinition | What it is |
+|---|---|---|
+| `Server` (`i=2253`) | **ServerType** (`i=2004`) | "The Server Object … is based on the ServerType" (Part 5 §4.1): ServerStatus, ServerCapabilities, ServerDiagnostics, VendorServerInfo, ServerRedundancy, Namespaces. |
+| `Aliases` (`i=23470`) | **AliasNameCategoryType** (`i=23456`) | "The AliasNameCategoryType is a subtype of FolderType" (Part 17 §6.3.1); "This is the root folder for all alias related Objects" (§9.2). Alternate names for other nodes, not device data. |
+| Alarms, conditions, events | subtypes of **BaseEventType** (`i=2041`) | Event notifiers, not devices. |
+| State machines | subtypes of **StateMachineType** (`i=2299`) | The state of something else (e.g. a device's operating state). |
+| `Types` (`i=86`), `Views` (`i=87`) | FolderType | Type definitions and views, outside `Objects`. |
+
+All of the TypeDefinitions above were checked against the Prosys server used in this project.
+
+### 3.4 Devices
+
+The core specification defines no "device" type. Part 3 only says that Objects "are used to
+represent systems, system components, real-world objects and software objects" (§5.5.1). Devices
+are defined by **companion specifications**, which a server may or may not implement. A client can
+tell which ones it implements from the server's **NamespaceArray** (section 4, step 0).
+
+#### DI: OPC 10000-100 "Devices" (namespace `http://opcfoundation.org/UA/DI/`)
+
+The base for most device-related companion specifications.
+
+| Topic | What the specification says |
+|---|---|
+| **Entry point** | **`DeviceSet`** (`i=5001`), organized by the Objects folder: "The DeviceSet Object is the starting point to locate Devices." It "shall either directly or indirectly reference all instances of a subtype of ComponentType"; for a device made of parts "only the root instance shall be referenced from the DeviceSet Object" (§4.9). |
+| **What a device is** | An instance of a subtype of **ComponentType** (`i=15063`, abstract). Its subtypes are **DeviceType** (`i=1002`) and **SoftwareType** (`i=15106`). "There will be no instances of a DeviceType itself, only of concrete subtypes" (§4.7), e.g. a vendor's `XyzTransmitterType`. All derive from **TopologyElementType** (`i=1001`, abstract), whose other subtypes **BlockType** (`i=1003`) and **ConnectionPointType** (`i=6308`) are parts of a device, not devices. |
+| **Properties** | The nameplate, as Properties from the interfaces **IVendorNameplateType** (`i=15035`): Manufacturer, ManufacturerUri, Model, ProductCode, HardwareRevision, SoftwareRevision, DeviceRevision, DeviceManual, DeviceClass, SerialNumber, ProductInstanceUri, RevisionCounter (§4.5.2); and **ITagNameplateType** (`i=15048`): AssetId, ComponentName. ComponentType applies both (§4.6). |
+| **Variables** | Parameters in **`ParameterSet`** (`i=5002` in TopologyElementType), linked with HasComponent, type BaseDataVariableType or a subtype (§4.3). A Parameter is "synonymous to an OPC UA DataVariable" (§3.1.9). Methods are in **`MethodSet`** (`i=5003`). |
+| **Groups** | **FunctionalGroupType** (`i=1005`) instances Organize the same Properties, Parameters and Methods by purpose. Standard names: Identification, Configuration, Tuning, Maintenance, Diagnostics, Statistics, Status, Operational ("Parameters and Methods useful for during normal operation, like process data"), OperationCounters (§4.4). "A FunctionalGroup called Identification can be used to organize identification information" (§4.4.2); `Identification` is `i=6014` in TopologyElementType. |
+| **Health** | `DeviceHealth` from **IDeviceHealthType** (`i=15051`) is a **DataVariable** (HasComponent), not a Property (§4.7). |
+| **Client discovery** | Only the DeviceSet rule. The specification gives no recipe such as "find all DeviceType instances". |
+
+#### Machinery: OPC 40001-1 (namespace `http://opcfoundation.org/UA/Machinery/`)
+
+| Topic | What the specification says |
+|---|---|
+| **Entry point** | **`Machines`** (`i=1001`), a FolderType organized by the Objects folder. "All machines shall be easy to find in an OPC UA Server" (§5.2). *(summary of §9.2:)* all Objects representing Machines "shall be referenced directly from this Object", and clients "shall not access it via its parent but directly via its standardized NodeId". |
+| **What a machine is** | Whatever `Machines` references. "The specification intentionally does not define an ObjectType representing a MachineryItem" (§6.3.1); a MachineryItem is a "Machine or component of a Machine" (§3.2.1). |
+| **Properties** | The **Identification AddIn**: "The AddIn MachineIdentificationType with the default name "2:Identification"" (§8.1), linked with HasAddIn. **MachineIdentificationType** (`i=1012`) derives from **MachineryItemIdentificationType** (`i=1004`), a subtype of DI's FunctionalGroupType; all its members are Properties (Manufacturer, SerialNumber, ProductInstanceUri, Model, YearOfConstruction, AssetId, Location, …) through **IMachineryItemVendorNameplateType** (`i=1003`), **IMachineVendorNameplateType** (`i=1010`) and **IMachineTagNameplateType** (`i=1011`) (§8.2–8.6). |
+| **Parts** | Components in a **MachineComponentsType** (`i=1006`) object; "All components of a machine shall be easy to find" (§5.4). Each identifiable component has its own Identification. |
+| **Variables** | Not prescribed by Machinery; other companion specifications built on it add them. |
+
+#### PA-DIM: OPC 30081 (process automation devices)
+
+* "Instances of PADIMType represent devices in the real-world" (§6.1). PADIMType is built from a
+  set of interfaces, among them DI's IDeviceHealthType (§6.1); its supertype is defined in §7.2,
+  which was not read.
+* **Process values** are separated from the rest: "The ISignalSetType provides the interface to
+  process variables of the device", and the **SignalSet** is "a container object for the process
+  variables of the device" (§7.1.2).
+
+#### Markers any client can check
+
+* **Interfaces:** "Clients can detect the implementation of Interfaces by filtering for the
+  HasInterface Reference" (Part 3 §4.10.2). **HasInterface** (`i=17603`) is a
+  *non-hierarchical* reference: a normal browse of the hierarchy does not return it, so it needs
+  its own Browse. Interfaces may be applied to the Object or to its ObjectType.
+* **AddIns:** "To identify instances as an AddIn, the HasAddIn Reference or a subtype shall be
+  used" (Part 3 §4.10.3). **HasAddIn** (`i=17604`) is a subtype of HasComponent, so a normal browse
+  of the hierarchy already returns it.
+
+Both reference types were checked on the Prosys server used in this project.
+
+### 3.5 What the standards do not give
+
+* **No core device flag.** Without DI or Machinery, a server has no standard way to say "this is
+  a device".
+* **No "find all instances of a type" service in practice.** *(summary of Part 4 §5.10:)* the Query
+  service set is "Deprecated in version 1.05.06 because the Service Set has not been adopted by
+  OPC UA Applications". A client has to browse.
+* **OPC 10000-21 (Device Onboarding)** is not about the address space. Its scope is "the life cycle
+  of Devices and Composites and mechanisms to verify their authenticity, set up their security and
+  maintain their configuration" (§1): certificates, tickets and registrars. A device's identity
+  (manufacturer, model, serial number, ProductInstanceUri) is carried in certificates and signed
+  tickets there, not in device nodes.
+
+### 3.6 NodeId reference
+
+NodeIds are given with the namespace URI (`nsu=`), because the namespace *index* differs from
+server to server.
+
+| Standard | Name | NodeId |
+|---|---|---|
+| Core | Objects folder / Server / Aliases | `i=85` / `i=2253` / `i=23470` |
+| Core | BaseObjectType / FolderType | `i=58` / `i=61` |
+| Core | PropertyType / BaseDataVariableType | `i=68` / `i=63` |
+| Core | DataItemType / AnalogItemType | `i=2365` / `i=2368` |
+| Core | ServerType / AliasNameCategoryType | `i=2004` / `i=23456` |
+| Core | BaseEventType / StateMachineType | `i=2041` / `i=2299` |
+| Core | HasProperty / HasComponent / HasInterface / HasAddIn | `i=46` / `i=47` / `i=17603` / `i=17604` |
+| DI | DeviceSet | `nsu=http://opcfoundation.org/UA/DI/;i=5001` |
+| DI | TopologyElementType / ComponentType | `nsu=http://opcfoundation.org/UA/DI/;i=1001` / `;i=15063` |
+| DI | DeviceType / SoftwareType | `nsu=http://opcfoundation.org/UA/DI/;i=1002` / `;i=15106` |
+| DI | BlockType / ConnectionPointType | `nsu=http://opcfoundation.org/UA/DI/;i=1003` / `;i=6308` |
+| DI | FunctionalGroupType | `nsu=http://opcfoundation.org/UA/DI/;i=1005` |
+| DI | ParameterSet / MethodSet / Identification (in TopologyElementType) | `nsu=http://opcfoundation.org/UA/DI/;i=5002` / `;i=5003` / `;i=6014` |
+| DI | IVendorNameplateType / ITagNameplateType / IDeviceHealthType | `nsu=http://opcfoundation.org/UA/DI/;i=15035` / `;i=15048` / `;i=15051` |
+| Machinery | Machines | `nsu=http://opcfoundation.org/UA/Machinery/;i=1001` |
+| Machinery | MachineIdentificationType / MachineryItemIdentificationType | `nsu=http://opcfoundation.org/UA/Machinery/;i=1012` / `;i=1004` |
+| Machinery | MachineComponentsType | `nsu=http://opcfoundation.org/UA/Machinery/;i=1006` |
+| Machinery | IMachineryItemVendorNameplateType / IMachineVendorNameplateType / IMachineTagNameplateType | `nsu=http://opcfoundation.org/UA/Machinery/;i=1003` / `;i=1010` / `;i=1011` |
+
+Core NodeIds were checked on the Prosys server; DI and Machinery numbers come from the official
+CSV files in [OPCFoundation/UA-Nodeset](https://github.com/OPCFoundation/UA-Nodeset) (branch
+`latest`).
+
+---
+
+## 4. Detection algorithm
+
+Language-neutral; section 7 maps it onto this client, and section 6 lists its limits.
+
+### Step 0: which standards does the server implement?
+
+Read the server's **NamespaceArray** (`i=2255`, read on every session anyway). The DI rules apply
+only if it contains `http://opcfoundation.org/UA/DI/`; the Machinery rules only if it contains
+`http://opcfoundation.org/UA/Machinery/`. When they apply, read the entry points `DeviceSet` and
+`Machines` directly by NodeId (Machinery asks clients to do exactly that).
+
+**Half-done DI.** Some servers copy the DI layout without the DI namespace: an Object named
+`DeviceSet` (or `Machines`) under the Objects folder, in the server's own namespace. Prosys is an
+example (section 5). When the standard entry point is missing, an Object directly below `Objects`
+whose BrowseName is `DeviceSet` or `Machines` (in any namespace) is used as the entry point
+instead. This is a match on the name only, so rule 2 marks it as a heuristic.
+
+### Step 1: skip infrastructure by type
+
+While browsing from `Objects`, skip every Object whose TypeDefinition is **ServerType**,
+**AliasNameCategoryType**, or a subtype of **BaseEventType** or **StateMachineType**, with its
+subtree. Subtypes are found by following HasSubtype in the server's type hierarchy. Paths a user
+lists in a configuration (this client's `opcua.devices.exclude-paths`) are skipped as well.
+
+### Step 2: find the devices, strongest rule first
+
+Each device records the rule that found it (`detectedBy`). The first matching rule wins.
+
+| # | `detectedBy` | Test on an Object | Kind |
+|---|---|---|---|
+| 0 | `CONFIGURED` | It matches a device **path** or **type** configured for this server (see below). Checked first, and it also applies to folders. | Manual override |
+| 1 | `DI_TYPE` | Its TypeDefinition is a subtype of DI **ComponentType** (DeviceType, SoftwareType, vendor subtypes), wherever it is found. | Standard |
+| 2 | `ENTRY_POINT` | It is referenced **directly** from an entry point: DI **DeviceSet** or Machinery **Machines** (by NodeId), or, on a half-done DI server, from an Object named `DeviceSet` or `Machines` below `Objects` (step 0). Only direct children count: DI references "only the root instance" of a device from DeviceSet, and Machinery references every machine directly from Machines. | Standard (by NodeId); heuristic (by name) |
+| 3 | `NAMEPLATE_INTERFACE` | It, or its ObjectType, has **HasInterface** to IVendorNameplateType, ITagNameplateType or a subtype (e.g. Machinery's nameplate interfaces). | Standard |
+| 4 | `IDENTIFICATION` | It has a child named **Identification** (a FunctionalGroup, a folder or a HasAddIn AddIn) that holds Properties. | Standard name (DI, Machinery) |
+| 5 | `NAMEPLATE_PROPERTIES` | It has Properties whose BrowseNames are nameplate names from IVendorNameplateType / ITagNameplateType (Manufacturer, Model, SerialNumber, ProductInstanceUri, AssetId, …). | Heuristic on standard names |
+| 6 | `VENDOR_TYPE` | Its TypeDefinition comes from a namespace other than 0, is not a folder, event or state-machine type, and is not a known container (e.g. MachineComponentsType); and it owns Properties or DataVariables itself. | Heuristic |
+| 7 | `STRUCTURE` | Only for variables that no device above claims: the **nearest Object above the variable that is not a folder or container** (the rule this client uses today). | Fallback |
+
+**Rule 0, configured devices.** For a server whose model says nothing about devices (for example a
+gateway that shows every device as a plain folder of tags), the devices can be named per server:
+
+```yaml
+opcua:
+  devices:
+    # Browse-path globs, the same syntax as exclude-paths: * = one segment, ** = any depth.
+    paths: ["Objects/Channel1/*"]            # every child of Channel1 is a device, folder or not
+    # TypeDefinitions, with their subtypes: a type name or a NodeId with namespace URI.
+    types: ["PumpType", "nsu=http://example.com/plant/;i=1001"]
+```
+
+A configured device keeps everything below it: its sub-folders are passed through as groups
+(step 3), so its variables are listed with their path, e.g. `Status/Running`. Both lists are
+empty by default, and then rule 0 does nothing.
+
+```mermaid
+flowchart TD
+  A[Object reached while browsing] --> B{Infrastructure type?<br/>ServerType, AliasNameCategoryType,<br/>BaseEventType, StateMachineType}
+  B -- yes --> X[Skip it and its subtree]
+  B -- no --> K{Configured device path<br/>or type for this server?}
+  K -- yes --> D0[Device: CONFIGURED]
+  K -- no --> C{Subtype of<br/>DI ComponentType?}
+  C -- yes --> D1[Device: DI_TYPE]
+  C -- no --> M{Direct child of DeviceSet<br/>or Machines?}
+  M -- yes --> D2[Device: ENTRY_POINT]
+  M -- no --> N{HasInterface to a nameplate<br/>interface, on it or its type?}
+  N -- yes --> D3[Device: NAMEPLATE_INTERFACE]
+  N -- no --> I{Identification child<br/>holding Properties?}
+  I -- yes --> D4[Device: IDENTIFICATION]
+  I -- no --> P{Properties with<br/>nameplate names?}
+  P -- yes --> D5[Device: NAMEPLATE_PROPERTIES]
+  P -- no --> V{Vendor type that owns<br/>Properties or DataVariables?}
+  V -- yes --> D6[Device: VENDOR_TYPE]
+  V -- no --> G{Folder or container?<br/>FolderType, FunctionalGroup,<br/>ParameterSet, MethodSet, SignalSet}
+  G -- yes --> T[Pass through: groups for its parent]
+  G -- no --> S[Part of the device above it,<br/>or STRUCTURE device if there is none]
+```
+
+### Step 3: the device boundary
+
+From each device, walk its hierarchical children:
+
+* **Pass through** folders (FolderType and its subtypes, so DI's FunctionalGroups too) and the
+  containers **ParameterSet**, **MethodSet** and **SignalSet**. Variables below them are listed
+  with their path below the device, e.g. `ParameterSet/Power` or `Motor/RPM` (Prosys' `Motor` is a
+  folder).
+* **Stop at sub-devices:** a child Object that matches rules 0–6 itself is a device of its own,
+  shown under its parent (DI: "only the root instance shall be referenced from the DeviceSet").
+* **Absorb unmarked parts:** any other child Object (a DI BlockType, a plain `Parameter` object
+  that is no container) is a part of the device, and its variables are listed the same way, e.g.
+  `Parameter/Power`. Today such an object becomes a device of its own.
+* **Do not descend below variables** (section 3.1).
+
+### Step 4: the role of each member
+
+| Role | Test | Example |
+|---|---|---|
+| `PROPERTY` | Reached with HasProperty, or TypeDefinition PropertyType. Flag it as **identification** when it is a nameplate Property or sits in the Identification group. | Manufacturer, SerialNumber, AssetId |
+| `VALUE` | A DataVariable (HasComponent, BaseDataVariableType or a subtype). Note **parameter** when it is in ParameterSet, **signal** when in SignalSet. | Power, CHWSupplyTemp, Pressure |
+| `METHOD` | A Method in MethodSet or on the device. | Reset, FactoryReset |
+
+### Step 5: duplicates and cycles
+
+The same node is often reachable several ways: DeviceSet and an Identification group that
+Organizes the nameplate, a device under DeviceSet and in a topology, Favorites folders. Key every
+node by its NodeId with namespace URI, keep a visited set, and count each node once, with the
+role from the reference that defines it (HasProperty or HasComponent), not from Organizes.
+
+---
+
+## 5. Applied to the servers in this project
+
+Checked on the live servers on 2026-12-10.
+
+**Prosys Simulation Server.** Its NamespaceArray has no DI and no Machinery namespace, so the
+standard rules 1 and 3 and the standard entry points do not apply. Its `DeviceSet` is a
+BaseObjectType in the Prosys namespace (`3:DeviceSet`), not DI's: a half-done DI layout, so it is
+used as the entry point by name (step 0).
+
+| Object | Type | Expected `detectedBy` | Why |
+|---|---|---|---|
+| `DeviceSet/Chiller-1`, `AirCompressor-1`, `MainMeter` | BaseObjectType | `ENTRY_POINT` (by name) | Direct children of Prosys' `DeviceSet`. Rules 4 and 5 would also match: each has an `Identification` FolderType child (HasComponent) holding the nameplate Properties. Values in `ParameterSet` |
+| `DeviceSet/Water Pump` | BaseObjectType | `ENTRY_POINT` (by name) | Direct child of `DeviceSet`. Rule 5 would also match (Property `AssetId`, an ITagNameplateType name). `ParameterSet/Power` (AnalogItemType) is its value |
+| `MyObjects/MyDevice` | `MyDeviceType` (Prosys SampleAddressSpace namespace) | `VENDOR_TYPE` | A vendor-defined type that owns variables |
+| `TestFolder/Pump1` | BaseObjectType | `STRUCTURE` | No markers; owns `Pressure` and, through the `Motor` folder, `RPM`. With `paths: ["Objects/TestFolder/Pump1"]` it would be `CONFIGURED` |
+| `Server`, `Aliases`, alarms, `LimitState` | ServerType, AliasNameCategoryType, event and state-machine types | skipped | Step 1 |
+
+**Demo server (`demo-server`).** It has no companion-specification namespaces and models
+everything as BaseObjectType, so `AHU1`, `Zone3` and `TT-101` are `STRUCTURE` devices, as today.
+
+---
+
+## 6. Limits
+
+No method can find the devices exactly on every server. OPC UA lets each server model its data
+however it likes, and a device can only be found if the server's structure or types say "this is
+a device" somewhere. This section says how far each part can be trusted, what it cannot find, and
+what has not been verified yet.
+
+### 6.1 How reliable each part is
+
+| Part | Reliability | What goes wrong |
+|---|---|---|
+| **Property or variable** (section 3.1) | Very reliable: the core specification requires it ("shall") | A server that breaks the rule, e.g. links a variable only with Organizes. Its TypeDefinition then decides: `PropertyType` means property, anything else a value. |
+| **Skipping infrastructure** (step 1) | Very reliable: every Object and Variable "shall" have a type | A server that does not publish its type hierarchy. Subtypes are then recognised by type name only (`...EventType`, `...StateMachineType`), as the client already does while the hierarchy is being read. |
+| **Rule 1** (DI type), **rule 2** by NodeId (standard entry points) | Reliable, but only on servers that implement DI or Machinery | DI implemented halfway: devices below the DI `DeviceSet` but typed `BaseObjectType` are still found by rule 2. |
+| **Rule 3** (nameplate interface), **rule 4** (Identification) | Reliable when present | Many servers have neither, and then these rules say nothing. |
+| **Rule 2 by name**, **rules 5 and 6** | Educated guesses | False positive: an Object with a `Model` Property that is no device; a vendor type for a whole production line, which then counts as one device. False negative: a device without nameplate and without a type of its own. |
+| **Rule 7** (structure) | A guess, as today | See 6.2. |
+| **Rule 0** (configured) | Exactly what is configured | Has to be kept up to date per server; a wrong path or type finds nothing. |
+
+### 6.2 What it cannot find
+
+| Situation | Example | Result | What helps |
+|---|---|---|---|
+| **Devices modelled as plain folders** | A gateway server that shows each device as a folder of tags: `Channel1/Device1/Tag1` | No device: folders are never devices, so the tags count as "outside devices". This happened to Prosys' `Pump1` while it was a folder. | Rule 0: `paths: ["Objects/Channel1/*"]` |
+| **Devices that exist only in names** | Tags sorted by measurement: `Temperatures/Pump1_Temp`, `Pressures/Pump1_Press` | Nothing in the structure groups Pump1's values. | Not covered. A later extension could group variables by a name pattern (e.g. the part before `_`). |
+| **Flat servers** | All variables in one folder | No devices. | Not covered (as above). |
+| **Devices deeper than `max-depth`** | More than 15 levels below the browse roots | Not reached by discovery. | Raise `opcua.discovery.max-depth`, or add a browse root. |
+| **Devices reached only through non-hierarchical references** | A custom non-hierarchical reference from a plant model | Not reached: discovery follows hierarchical references only. | Add the device's parent as a browse root. |
+| **Nodes hidden from the client's user** | Access rights, browse restrictions | Not seen. | Connect with a user that may browse them. |
+| **Nodes on another server** | References to a remote server | Skipped (counted as `skippedNodes`). | None. |
+
+### 6.3 Not verified yet
+
+* Nothing in section 7 is implemented.
+* Neither server in this project implements DI or Machinery, so rules 1 and 3 and the standard
+  entry points are checked against the specifications only, not against a real server. Phase 5
+  adds a DI-shaped device to the demo server to test them end to end.
+* The cost of the extra HasInterface browse on very large servers has not been measured.
+
+### 6.4 Safety nets
+
+* Every device shows the rule that found it (`detectedBy`), so a wrong result is visible on the
+  Devices page and in the API.
+* Rules can be switched off per server (`opcua.devices.rules`).
+* Rule 0 names the devices by hand where the server's model says nothing.
+* `opcua.discovery.exclude-paths` and `opcua.devices.exclude-paths` remove what does not belong.
+
+---
+
+## 7. Implementation plan for this client
+
+Phased, each phase usable on its own. Not implemented yet.
+
+### Phase 1: skip infrastructure by type
+
+* New setting `opcua.discovery.exclude-types`, default ServerType (`i=2004`), AliasNameCategoryType
+  (`i=23456`), BaseEventType (`i=2041`) and StateMachineType (`i=2299`), each with its subtypes.
+* Checked in `AddressSpaceCrawler.follow()`
+  (`opcua-client/src/main/java/com/example/opcuademo/client/discovery/AddressSpaceCrawler.java`,
+  L194) against the TypeDefinition that every Browse result already carries (the browse asks for
+  all result fields). Subtypes through the server's ObjectTypeTree, read without blocking by
+  `discovery/TypeTrees.java`.
+* It replaces the NodeId check in `isExcluded()` (L355–362) for the Server object. `Types` and
+  `Views` stay excluded by NodeId (they are folders, not instances of a special type), and
+  `skip-namespace-zero` stays as an option.
+
+### Phase 2: collect the markers
+
+* **Interfaces:** one extra Browse for HasInterface (`i=17603`), batched, only for Objects that own
+  variables, and once per ObjectType (cached, including its supertypes).
+  `discovery/AddressSpaceBrowser.java` already has a browse of all references in both directions
+  (L69) that a filtered variant can reuse.
+* New field `interfaces` in `model/NodeSummary.java`.
+* **AddIns** need nothing new: HasAddIn arrives as the `referenceType` of the node.
+* **Entry points:** at the start of a run, look up the DI and Machinery namespace URIs in the
+  NamespaceArray (`NodeIdMapper` already converts `nsu=` NodeIds) and add `DeviceSet` and
+  `Machines` to the browse roots when present. Without them, note an Object directly below
+  `Objects` named `DeviceSet` or `Machines` (any namespace) as a half-done entry point (step 0).
+  Discovery already records it with its children, so no extra browse is needed.
+
+### Phase 3: the rules
+
+* New `device/DeviceClassifier` with rules 0–7 of section 4, in a configurable order
+  (`opcua.devices.rules`, default all, strongest first), so a rule can be switched off for a
+  server where it misfires.
+* **Rule 0:** new settings `opcua.devices.paths` and `opcua.devices.types` in the `Devices` record
+  of `config/OpcUaClientProperties.java`, next to `excludePaths`. Paths are compiled with
+  `discovery/BrowsePathPattern` (the same glob syntax as `exclude-paths`); types are matched with
+  their subtypes like rule 1, by type name or by NodeId with namespace URI. A configured path may
+  name a folder: it overrides "folders are never devices".
+* **Rule 2:** direct children of the standard `DeviceSet` / `Machines` (by NodeId), or of the
+  half-done entry point found in phase 2 (by name, reported as such).
+* Type tests with `ObjectTypeTree.isSubtypeOf` and NodeIds given with the namespace URI.
+* It replaces the device choice in `DeviceIndex.owner()`
+  (`device/DeviceIndex.java`, L136) and keeps its breadth-first walk for the boundary (step 3):
+  passing through folders and containers, stopping at sub-devices, absorbing unmarked parts.
+
+### Phase 4: API and Devices page
+
+* `detectedBy` on `DeviceService.DeviceSummary`; `role` (`PROPERTY`, `VALUE`, `METHOD`) and an
+  `identification` flag on `DeviceVariable`; sub-devices listed under their parent.
+* The Devices page shows a small "found by" tag per device and groups the Identification
+  properties.
+
+### Phase 5: tests
+
+* Unit tests per rule with synthetic `NodeSummary` lists, in the style of
+  `src/test/.../device/DeviceIndexTest.java`: a configured folder device and a configured type, a
+  DI device, a `BaseObjectType` child of the standard DeviceSet, a Prosys-like `DeviceSet` matched
+  by name, a Machinery machine, an interface on the type only, an Identification AddIn, nameplate
+  names only, a vendor type, the structure fallback, a sub-device, a device reachable twice.
+* The demo server gets a small DI-shaped device (types in the DI namespace URI with the official
+  numbers) so an integration test can assert `detectedBy = DI_TYPE` end to end.
+
+### Phase 6: documentation
+
+README §4 "Devices", `docs/AUTO-DISCOVERY.md` and `docs/PROJECT-STRUCTURE.md`.
+
+### Risks and how the plan handles them
+
+| Risk | Handling |
+|---|---|
+| A server leaves out HasSubtype on the supertype (only the inverse is required, Part 3 §5.5.2) | Walk from the subtype upwards, as Milo's type tree does; fall back to type names while the tree is not read |
+| The extra HasInterface browse costs time on large servers | Only for Objects that own variables; ObjectType results cached per session |
+| A device reachable from DeviceSet and from a topology or Favorites | Counted once by NodeId (step 5) |
+| Modular devices | Sub-devices listed under their root device |
+| A heuristic rule (2 by name, 5 or 6) misfires on a particular server | Rules can be switched off in `opcua.devices.rules`; `exclude-paths` stays available; `detectedBy` shows which rule fired |
+| The server's model says nothing about devices | Rule 0 (`opcua.devices.paths`, `opcua.devices.types`) |
+
+Section 6 lists the cases no rule covers.
+
+---
+
+## 8. Sources
+
+All read on [reference.opcfoundation.org](https://reference.opcfoundation.org/) (v1.05 core
+specifications) and the OPC Foundation's GitHub repository.
+
+| Specification | Pages | Used for |
+|---|---|---|
+| OPC 10000-3 Address Space Model 1.05.06 | [full text](https://reference.opcfoundation.org/specs/OPC-10000-3/full) | Property vs DataVariable, type definitions, Organizes vs HasComponent, Interfaces, AddIns |
+| OPC 10000-4 Services 1.05.07 | [full text](https://reference.opcfoundation.org/specs/OPC-10000-4/full) | Browse; Query deprecated |
+| OPC 10000-5 Information Model 1.05.06 | [full text](https://reference.opcfoundation.org/specs/OPC-10000-5/full) | BaseObjectType, FolderType, PropertyType, BaseDataVariableType, ServerType |
+| OPC 10000-8 Data Access 1.05.07 | [full text](https://reference.opcfoundation.org/specs/OPC-10000-8/full) | DataItem, AnalogItem |
+| OPC 10000-17 Alias Names 1.05.07 | [full text](https://reference.opcfoundation.org/specs/OPC-10000-17/full) | Aliases, AliasNameCategoryType |
+| OPC 10000-21 Device Onboarding | [full text](https://reference.opcfoundation.org/specs/OPC-10000-21/full) | Scope only: no address-space device model |
+| OPC 10000-100 Devices (DI) 1.05.0 | [§4.3](https://reference.opcfoundation.org/DI/v105/docs/4.3), [§4.4](https://reference.opcfoundation.org/DI/v105/docs/4.4), [§4.5.2](https://reference.opcfoundation.org/DI/v105/docs/4.5.2), [§4.6](https://reference.opcfoundation.org/DI/v105/docs/4.6), [§4.7](https://reference.opcfoundation.org/DI/v105/docs/4.7), [§4.9](https://reference.opcfoundation.org/DI/v105/docs/4.9) | DeviceSet, ComponentType, ParameterSet, FunctionalGroups, nameplate interfaces |
+| OPC 40001-1 Machinery 1.04.2 | [full text](https://reference.opcfoundation.org/specs/OPC-40001-1/full) | Machines, Identification AddIn, MachineComponents |
+| OPC 30081 PA-DIM 1.02.0 | [full text](https://reference.opcfoundation.org/specs/OPC-30081/full) | PADIMType, SignalSet |
+| NodeId lists | [DI](https://github.com/OPCFoundation/UA-Nodeset/blob/latest/DI/Opc.Ua.Di.NodeIds.csv), [Machinery](https://github.com/OPCFoundation/UA-Nodeset/blob/latest/Machinery/Opc.Ua.Machinery.NodeIds.csv) | Numeric NodeIds in section 3.6 |
+
+**How much was read verbatim.** The long "full text" pages could only be read in part. Quotes from
+Part 3 (§3–§5), Part 5 (Scope, §4.1, §6.2–§7.4), Part 8, Part 17, Part 21 (§1–§8), DI (the clauses
+linked above), Machinery (§3–§8) and PA-DIM (§5–§7.1) are verbatim. Machinery §9.2 and Part 4
+§5.10 were only available as summaries and are marked *(summary)* where quoted. Not read: DI
+§4.5.3–§4.11 and its annexes, Machinery §11–§13, PA-DIM §7.2 onwards, and Part 7 (profiles: which
+standard nodes a server must offer).

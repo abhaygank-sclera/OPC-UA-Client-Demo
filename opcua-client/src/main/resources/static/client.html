@@ -159,6 +159,7 @@
   <span class="endpoint" id="header-endpoint"></span>
   <span class="spacer"></span>
   <nav aria-label="Pages">
+    <a href="/devices.html">Devices</a>
     <a href="/client.html" aria-current="page">Client view</a>
     <a href="/index.html">Sensors &amp; address space</a>
     <a href="/swagger-ui.html">REST API</a>
@@ -975,6 +976,12 @@ function renderSession() {
     ['Last error', c.lastError ? el('span', { class: 'status' }, statusIcon('critical'), el('span', { text: c.lastError })) : 'none'],
   ];
   if (c.nextRetryAt) rows.push(['Next attempt', fmtDateTime(c.nextRetryAt)]);
+  const rejected = c.rejectedServerCertificate;
+  if (rejected) {
+    rows.push(['Server certificate', el('span', { class: 'status', style: 'white-space:normal;align-items:flex-start' }, statusIcon('critical'),
+      el('span', { text: `Rejected by this client (${rejected.reason.name}), SHA-1 ${rejected.certificate.thumbprint}. ` },
+        el('a', { href: '/index.html', text: rejected.canTrust ? 'Review and trust it' : 'Details' }), ' on the main page (Server › Certificates…).'))]);
+  }
   rows.forEach(([k, v]) => dl.append(el('dt', { text: k }), el('dd', {}, v)));
 }
 

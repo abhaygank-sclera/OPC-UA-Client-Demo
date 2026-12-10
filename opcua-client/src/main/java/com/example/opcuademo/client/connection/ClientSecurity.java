@@ -1,6 +1,9 @@
 package com.example.opcuademo.client.connection;
 
 import com.example.opcuademo.client.config.OpcUaClientProperties;
+import com.example.opcuademo.client.model.CertificateInfo;
+import com.example.opcuademo.client.model.ServerCertificateRejection;
+import com.example.opcuademo.client.model.StatusCodeInfo;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -14,19 +17,21 @@ import java.security.KeyPair;
 import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
+import java.time.Instant;
 import java.time.Period;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import org.eclipse.milo.opcua.stack.core.StatusCodes;
 import org.eclipse.milo.opcua.stack.core.UaException;
 import org.eclipse.milo.opcua.stack.core.security.CertificateValidator;
 import org.eclipse.milo.opcua.stack.core.security.DefaultClientCertificateValidator;
-import org.eclipse.milo.opcua.stack.core.security.FileBasedCertificateQuarantine;
-import org.eclipse.milo.opcua.stack.core.security.FileBasedTrustListManager;
+import org.eclipse.milo.opcua.stack.core.types.builtin.StatusCode;
 import org.eclipse.milo.opcua.stack.core.util.CertificateUtil;
 import org.eclipse.milo.opcua.stack.core.util.SelfSignedCertificateBuilder;
 import org.eclipse.milo.opcua.stack.core.util.SelfSignedCertificateGenerator;
@@ -35,7 +40,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Client-side PKI: the application instance certificate (identity of this client on secure
- * channels) and the trust list used to validate server certificates.
+ * channels) and the trust list used to validate server certificates ({@link ServerTrustStore}).
  *
  * <pre>
  * &lt;security-dir&gt;/
@@ -47,6 +52,10 @@ import org.slf4j.LoggerFactory;
  *   pki/issuer/crl
  *   pki/rejected/certs         untrusted server certificates land here
  * </pre>
+ *
+ * <p>A server certificate that fails validation is remembered as the <em>pending rejection</em>
+ * until a session is activated, the server is changed, or (for a trust failure) the certificate is
+ * trusted. The web page shows it and offers to trust it.
  */
 public final class ClientSecurity implements AutoCloseable {
 
@@ -55,32 +64,32 @@ public final class ClientSecurity implements AutoCloseable {
   private static final String CERTIFICATE_FILE = "client-certificate.der";
   private static final String ALIAS = "client";
 
+  /** A rejected server certificate; {@code trustFailure}: rejected only because it is not trusted. */
+  private record Rejection(X509Certificate certificate, boolean trustFailure, ServerCertificateRejection info) {}
+
   private final Path securityDir;
-  private final Path trustedCertsDir;
-  private final Path rejectedCertsDir;
-  private final FileBasedTrustListManager trustListManager;
+  private final ServerTrustStore trustStore;
   private final CertificateValidator strictValidator;
   private final CertificateValidator certificateValidator;
   private final KeyPair keyPair;
   private final X509Certificate certificate;
   private final X509Certificate[] certificateChain;
-  private volatile String lastRejectedServerCertificate;
-  /** Thumbprint whose rejection was explained in the log; repeated rejections are logged at DEBUG. */
-  private volatile String lastWarnedThumbprint;
+  /** Rejection during the current connection attempt (cleared at its start), for the log hint. */
+  private volatile Rejection lastAttemptRejection;
+  /** Rejection kept for the web page until a session is up, the server changes or it is trusted. */
+  private final AtomicReference<Rejection> pendingRejection = new AtomicReference<>();
+  /** Thumbprint and status whose rejection was explained in the log; repeats are logged at DEBUG. */
+  private volatile String lastWarnedKey;
 
   private ClientSecurity(
       Path securityDir,
-      Path trustedCertsDir,
-      Path rejectedCertsDir,
-      FileBasedTrustListManager trustListManager,
+      ServerTrustStore trustStore,
       CertificateValidator strictValidator,
       KeyPair keyPair,
       X509Certificate certificate,
       X509Certificate[] certificateChain) {
     this.securityDir = securityDir;
-    this.trustedCertsDir = trustedCertsDir;
-    this.rejectedCertsDir = rejectedCertsDir;
-    this.trustListManager = trustListManager;
+    this.trustStore = trustStore;
     this.strictValidator = strictValidator;
     this.certificateValidator = strictValidator == null ? new TrustAllValidator() : this::validateServerCertificate;
     this.keyPair = keyPair;
@@ -94,14 +103,17 @@ public final class ClientSecurity implements AutoCloseable {
    */
   public static ClientSecurity initialize(OpcUaClientProperties props) throws Exception {
     Path securityDir = Paths.get(props.securityDir()).toAbsolutePath().normalize();
-    Path pkiDir = securityDir.resolve("pki");
-    Path rejectedCertsDir = pkiDir.resolve("rejected").resolve("certs");
-    Files.createDirectories(rejectedCertsDir);
+    ServerTrustStore trustStore = ServerTrustStore.create(securityDir.resolve("pki"));
+    try {
+      return initialize(props, securityDir, trustStore);
+    } catch (Exception e) {
+      trustStore.close();
+      throw e;
+    }
+  }
 
-    FileBasedTrustListManager trustListManager = FileBasedTrustListManager.createAndInitialize(pkiDir);
-    FileBasedCertificateQuarantine quarantine = FileBasedCertificateQuarantine.create(rejectedCertsDir);
-    Path trustedCertsDir = pkiDir.resolve("trusted").resolve("certs");
-
+  private static ClientSecurity initialize(OpcUaClientProperties props, Path securityDir, ServerTrustStore trustStore)
+      throws Exception {
     KeyStore keyStore =
         loadOrCreateKeyStore(securityDir, props.keystorePassword().toCharArray(), props.applicationName(), props.applicationUri());
     char[] password = props.keystorePassword().toCharArray();
@@ -126,7 +138,7 @@ public final class ClientSecurity implements AutoCloseable {
     log.info(
         "Client certificate: subject='{}', SHA-1 thumbprint {}, valid until {}, ApplicationUri {}",
         certificate.getSubjectX500Principal().getName(), thumbprint(certificate), certificate.getNotAfter(), sanUri);
-    log.info("Client PKI: trusted={}, rejected={}", trustedCertsDir, rejectedCertsDir);
+    log.info("Client PKI: trusted={}, rejected={}", trustStore.trustedCertsDir(), trustStore.rejectedCertsDir());
 
     CertificateValidator strict = null;
     if (props.trustAllServerCerts()) {
@@ -134,11 +146,10 @@ public final class ClientSecurity implements AutoCloseable {
           "opcua.trust-all-server-certs=true: server certificates are accepted WITHOUT validation. Use for testing only.");
     } else {
       // Unknown server certificates are written to pki/rejected/certs by the quarantine.
-      strict = new DefaultClientCertificateValidator(trustListManager, quarantine);
+      strict = new DefaultClientCertificateValidator(trustStore.trustListManager(), trustStore.quarantine());
     }
 
-    return new ClientSecurity(
-        securityDir, trustedCertsDir, rejectedCertsDir, trustListManager, strict, keyPair, certificate, chain);
+    return new ClientSecurity(securityDir, trustStore, strict, keyPair, certificate, chain);
   }
 
   private void validateServerCertificate(List<X509Certificate> chain, String applicationUri, String[] validHostnames)
@@ -146,43 +157,115 @@ public final class ClientSecurity implements AutoCloseable {
     try {
       strictValidator.validateCertificateChain(chain, applicationUri, validHostnames);
     } catch (UaException e) {
-      onServerCertificateRejected(chain, e);
+      onServerCertificateRejected(chain, applicationUri, e);
       throw e;
     }
   }
 
-  private void onServerCertificateRejected(List<X509Certificate> chain, UaException e) {
+  private void onServerCertificateRejected(List<X509Certificate> chain, String applicationUri, UaException e) {
     if (chain.isEmpty()) {
       return;
     }
     X509Certificate serverCertificate = chain.get(0);
-    String thumbprint = thumbprint(serverCertificate);
-    boolean first = !thumbprint.equals(lastWarnedThumbprint);
-    lastWarnedThumbprint = thumbprint;
-    lastRejectedServerCertificate = thumbprint;
+    StatusCode status = e.getStatusCode();
+    boolean trustFailure = isTrustFailure(status);
+    CertificateInfo info = CertificateInfo.of(serverCertificate);
+    boolean canTrust = trustFailure && trustStore.issuerKnown(serverCertificate, chain);
+    String hint = ConnectionFailureHints.serverCertificateHint(status, info, canTrust, applicationUri, trustStore);
+    Rejection rejection = new Rejection(
+        serverCertificate,
+        trustFailure,
+        new ServerCertificateRejection(info, statusCodeInfo(status), hint, Instant.now(), canTrust));
+    lastAttemptRejection = rejection;
+    pendingRejection.set(rejection);
+
+    String key = info.thumbprint() + ":" + ConnectionFailureHints.statusName(status);
+    boolean first = !key.equals(lastWarnedKey);
+    lastWarnedKey = key;
     if (!first) {
-      // Every reconnect attempt validates again; the full explanation is logged once per certificate.
-      log.debug("Server certificate [SHA-1 {}] still not trusted ({})", thumbprint, ConnectionFailureHints.statusName(e.getStatusCode()));
+      // Every reconnect attempt validates again; the full explanation is logged once per certificate and reason.
+      log.debug("Server certificate [SHA-1 {}] still rejected ({})", info.thumbprint(), ConnectionFailureHints.statusName(status));
       return;
     }
     log.warn(
-        "Server certificate '{}' [SHA-1 {}] is NOT trusted by this client ({}). It was saved to {}. "
-            + "If you trust this server, move the file to {} (picked up without restart), "
-            + "or set opcua.trust-all-server-certs=true for testing only.",
-        serverCertificate.getSubjectX500Principal().getName(),
-        thumbprint,
-        ConnectionFailureHints.statusName(e.getStatusCode()),
-        rejectedCertsDir,
-        trustedCertsDir);
+        "Server certificate '{}' [SHA-1 {}] was rejected by this client ({}). {}",
+        info.subject(), info.thumbprint(), ConnectionFailureHints.statusName(status), hint);
   }
 
-  /** Thumbprint of the last server certificate this client rejected, or null. */
-  public String lastRejectedServerCertificate() {
-    return lastRejectedServerCertificate;
+  /** The certificate is not trusted (or its chain cannot be built): trusting it can fix that. */
+  static boolean isTrustFailure(StatusCode status) {
+    long code = status.value() & 0xFFFF0000L;
+    return code == StatusCodes.Bad_SecurityChecksFailed
+        || code == StatusCodes.Bad_CertificateUntrusted
+        || code == StatusCodes.Bad_CertificateChainIncomplete;
   }
 
+  private static StatusCodeInfo statusCodeInfo(StatusCode status) {
+    return new StatusCodeInfo(ConnectionFailureHints.statusName(status), "0x%08X".formatted(status.value()));
+  }
+
+  /** The server certificate rejected during the current connection attempt, or null. */
+  public ServerCertificateRejection lastRejection() {
+    Rejection r = lastAttemptRejection;
+    return r == null ? null : r.info();
+  }
+
+  /** Called at the start of every connection attempt. */
   public void clearLastRejection() {
-    lastRejectedServerCertificate = null;
+    lastAttemptRejection = null;
+  }
+
+  /**
+   * The server certificate rejected at the last attempt to the current server, or null. A trust
+   * failure disappears as soon as the certificate is trusted, even before the next attempt.
+   */
+  public ServerCertificateRejection pendingRejection() {
+    Rejection r = pendingRejection.get();
+    if (r == null || (r.trustFailure() && trustStore.isTrusted(r.certificate()))) {
+      return null;
+    }
+    return r.info();
+  }
+
+  /** A session was activated, or the client now connects to another server. */
+  public void clearPendingRejection() {
+    pendingRejection.set(null);
+  }
+
+  /**
+   * Trusts a rejected server certificate (see {@link ServerTrustStore#trust}).
+   *
+   * @return the trusted certificate, followed by any CA certificates added to the issuer list
+   */
+  public List<X509Certificate> trust(String thumbprint) {
+    List<X509Certificate> trusted = trustStore.trust(thumbprint);
+    X509Certificate c = trusted.get(0);
+    String cas = trusted.stream().skip(1).map(ca -> ca.getSubjectX500Principal().getName()).collect(Collectors.joining("; "));
+    log.info("Server certificate '{}' [SHA-1 {}] is now trusted (web UI / API){}",
+        c.getSubjectX500Principal().getName(), thumbprint(c), cas.isEmpty() ? "" : "; CA certificates added to the issuer list: " + cas);
+    return trusted;
+  }
+
+  /** Removes a server certificate from the trust list and puts it back into the rejected folder. */
+  public X509Certificate removeTrust(String thumbprint) {
+    X509Certificate c = trustStore.removeTrust(thumbprint);
+    lastWarnedKey = null; // explain the next rejection of this certificate again
+    log.info("Server certificate '{}' [SHA-1 {}] is no longer trusted (web UI / API) and was moved to {}. "
+            + "An open session stays; the next new secure channel to that server is refused.",
+        c.getSubjectX500Principal().getName(), thumbprint(c), trustStore.rejectedCertsDir());
+    return c;
+  }
+
+  /** Deletes a certificate from the rejected folder. */
+  public X509Certificate deleteRejected(String thumbprint) {
+    X509Certificate c = trustStore.deleteRejected(thumbprint);
+    log.info("Rejected server certificate '{}' [SHA-1 {}] deleted (web UI / API)",
+        c.getSubjectX500Principal().getName(), thumbprint(c));
+    return c;
+  }
+
+  public ServerTrustStore trustStore() {
+    return trustStore;
   }
 
   public KeyPair keyPair() {
@@ -210,11 +293,11 @@ public final class ClientSecurity implements AutoCloseable {
   }
 
   public Path trustedCertsDir() {
-    return trustedCertsDir;
+    return trustStore.trustedCertsDir();
   }
 
   public Path rejectedCertsDir() {
-    return rejectedCertsDir;
+    return trustStore.rejectedCertsDir();
   }
 
   public String certificateThumbprint() {
@@ -223,17 +306,13 @@ public final class ClientSecurity implements AutoCloseable {
 
   @Override
   public void close() {
-    try {
-      trustListManager.close();
-    } catch (IOException e) {
-      log.debug("Error closing trust list manager", e);
-    }
+    trustStore.close();
   }
 
   static String thumbprint(X509Certificate certificate) {
     try {
-      return HexFormat.of().formatHex(CertificateUtil.thumbprint(certificate).bytesOrEmpty());
-    } catch (UaException e) {
+      return CertificateInfo.thumbprint(certificate);
+    } catch (IllegalStateException e) {
       return "n/a";
     }
   }
