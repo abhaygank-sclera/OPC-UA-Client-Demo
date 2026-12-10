@@ -1,4 +1,4 @@
-# Demo server + client + data app. Client: http://localhost:8080, data app: http://localhost:8090
+# Demo server + client. Web UI: http://localhost:8080
 #   docker compose up --build
 #   CLIENT_PROFILE=secure docker compose up --build    # Basic256Sha256 / SignAndEncrypt / opcuser
 services:
@@ -22,7 +22,6 @@ services:
     image: opcua-demo/opcua-client:latest
     depends_on:
       - demo-server
-      - data-app
     ports:
       - "8080:8080"
     env_file:
@@ -43,28 +42,6 @@ services:
       # prompts for it (or Server > Certificates..., see README section 6).
       # For a quick secure demo only: OPCUA_TRUST_ALL_SERVER_CERTS=true
       OPCUA_TRUST_ALL_SERVER_CERTS: ${OPCUA_TRUST_ALL_SERVER_CERTS:-false}
-      # Per-sensor handler (README section 12): forwards the readings of every sensor to the data app.
-      # Change it in .env, e.g. OPCUA_HANDLERS_0_PATHS_0=Objects/Boilers/** ; turn it off with
-      # OPCUA_HANDLERS_0_ENABLED=false.
-      OPCUA_HANDLERS_0_NAME: ${OPCUA_HANDLERS_0_NAME:-data-app}
-      OPCUA_HANDLERS_0_PATHS_0: ${OPCUA_HANDLERS_0_PATHS_0:-**}
-      OPCUA_HANDLERS_0_FORWARD_URL: ${OPCUA_HANDLERS_0_FORWARD_URL:-http://data-app:8090/api/readings}
     volumes:
       - ./security:/app/security
       - ./data:/app/data
-
-  data-app:
-    build:
-      context: .
-      target: data-app
-    image: opcua-demo/data-app:latest
-    ports:
-      - "8090:8090"
-    environment:
-      # Set in .env if needed. With DATAAPP_API_KEY, POST /api/readings needs header X-Api-Key, so give the
-      # client's handler the same value: OPCUA_HANDLERS_0_FORWARD_HEADERS_X-API-KEY=... (also in .env).
-      DATAAPP_API_KEY: ${DATAAPP_API_KEY:-}
-      DATAAPP_RETENTION_HOURS: ${DATAAPP_RETENTION_HOURS:-24}
-      DATAAPP_MAX_ROWS: ${DATAAPP_MAX_ROWS:-5000000}
-    volumes:
-      - ./data/app:/app/data/app

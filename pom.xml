@@ -21,7 +21,6 @@
   <modules>
     <module>demo-server</module>
     <module>opcua-client</module>
-    <module>data-app</module>
   </modules>
 
   <properties>

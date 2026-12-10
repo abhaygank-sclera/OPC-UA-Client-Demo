@@ -36,9 +36,9 @@ class HandlerSettingsTest {
   @Test
   void aHandlerBindsWithDefaultsAndItsHeaderNamesAsWritten() {
     OpcUaClientProperties props = bind(Map.of(
-        "opcua.handlers[0].name", "data-app",
+        "opcua.handlers[0].name", "historian",
         "opcua.handlers[0].paths[0]", "Objects/Boilers/Boiler #1/**",
-        "opcua.handlers[0].forward.url", "http://data-app:8090/api/readings",
+        "opcua.handlers[0].forward.url", "http://historian.example.com/api/readings",
         "opcua.handlers[0].forward.headers.[X-Api-Key]", "secret"));
 
     OpcUaClientProperties.Handler handler = props.handlers().get(0);
