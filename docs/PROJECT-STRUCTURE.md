@@ -1,12 +1,11 @@
 # Project structure
 
 This document describes what every folder and file is for, with the focus on the client
-(`opcua-client`). The repository is a Maven build with three modules:
+(`opcua-client`). The repository is a Maven build with two modules:
 
 * the **OPC UA client**, which is the application;
 * a small **demo server**, used by the tests and as the default server when no other one is
-  configured;
-* the **data app**, which stores and shows the readings the client's handlers forward to it.
+  configured.
 
 Inside the client, each Java package covers one step of the path data takes, from the OPC UA
 server to the browser.
@@ -20,7 +19,6 @@ server to the browser.
     [handler](#handler-per-sensor-handlers) · [health and activity](#health-and-activity)
   * [Resources](#srcmainresources) · [Tests](#srctest) · [Threads](#threads)
 * [3. The demo server: `demo-server/`](#3-the-demo-server-demo-server)
-* [4. The data app: `data-app/`](#4-the-data-app-data-app)
 
 ---
 
@@ -45,21 +43,19 @@ opcua-demo/
 
 | Item | Why it is there |
 |---|---|
-| `pom.xml` | The parent Maven build. Versions are set in one place: Java 21, Spring Boot 3.5, the Milo BOM 1.1.8 and springdoc. Lists the modules `demo-server`, `opcua-client` and `data-app`. |
+| `pom.xml` | The parent Maven build. Versions are set in one place: Java 21, Spring Boot 3.5, the Milo BOM 1.1.8 and springdoc. Lists the modules `demo-server` and `opcua-client`. |
 | `mvnw`, `mvnw.cmd`, `.mvn/` | The Maven Wrapper. It builds with a fixed Maven version, so Maven does not have to be installed. |
 | `opcua-client/` | The client application: connects to the server, discovers the sensors, subscribes to them, and serves the REST API, the SSE stream and the web pages (section 2). |
 | `demo-server/` | A small OPC UA server built with Milo that simulates sensors (section 3). The integration tests start it in-process. In Docker it is the default server unless `.env` points elsewhere. |
-| `data-app/` | Stores and shows the readings the client's handlers forward (section 4). Port 8090, H2 database in `data/app/`. |
 | `docs/` | Design notes. [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md) explains the runtime logic end to end: connection, discovery, NodeId changes, device detection and which data is collected. [`AUTO-DISCOVERY.md`](AUTO-DISCOVERY.md) explains how added and removed nodes and live values are detected. [`DEVICE-DETECTION.md`](DEVICE-DETECTION.md) collects what the OPC UA standards define for telling devices, properties and variables apart, and how the client's device rules follow from it. |
 | `tools/prosys/` | A stand-alone Java file, run with `java ProsysDiGen.java`. It writes a DI-style DeviceSet (chiller, compressor, power meter) into a Prosys Simulation Server project, to test the client against a realistic plant. It is not part of the Maven build. See its [README](../tools/prosys/README.md). |
 | `README.md` | Quick start, architecture, configuration, REST API, troubleshooting, tests. |
-| `Dockerfile` | A multi-stage build. A Maven stage builds the jars, then a slim JRE image is made per application (targets `demo-server`, `opcua-client` and `data-app`). |
-| `docker-compose.yml` | Runs the three containers and publishes ports 8080 (web UI), 4840 (demo server) and 8090 (data app). The client gets a handler that forwards every sensor to the data app. It mounts `security/` and `data/` so certificates and the cache survive restarts, reads `.env`, and maps the Docker host's name so the client can reach a server on the host, such as Prosys. |
+| `Dockerfile` | A multi-stage build. A Maven stage builds both jars, then a slim JRE image is made per application (targets `demo-server` and `opcua-client`). |
+| `docker-compose.yml` | Runs both containers and publishes ports 8080 (web UI) and 4840 (demo server). It mounts `security/` and `data/` so certificates and the cache survive restarts, reads `.env`, and maps the Docker host's name so the client can reach a server on the host, such as Prosys. |
 | `.env` | Settings for this machine: the Prosys endpoint and the discovery options. It is git-ignored; delete it to use the demo server again. |
 | `security/` | Created at runtime. Holds the client and demo-server certificates and keystores, and the PKI folders `trusted/`, `rejected/` and `issuer/`. You trust a server by moving its certificate from `rejected/certs` to `trusted/certs`. |
 | `data/discovered-sensors.json` | Created at runtime: the discovery cache. On startup the client subscribes right away from it, before the first crawl has finished. |
 | `data/connection.json` | Created when a server is chosen in the Connect dialog: that server and its settings, without the password. Deleted by "Use configured default". |
-| `data/app/` | Created by the data app: its H2 database (`readings.mv.db`) with the stored readings. |
 | `.gitignore`, `.dockerignore` | Keep build output, private keys, the cache and `.env` out of git and out of the Docker build context. |
 
 ---
@@ -112,7 +108,7 @@ flowchart LR
   ATTR["NodeAttributeReader<br/>(Read, Browse on demand)"] --> API
   NODES --> DEV["device<br/>DeviceService"]
   DEV --> API
-  WEB -- "SSE /api/stream" --> UI["index.html / client.html / devices.html"]
+  WEB -- "SSE /api/stream" --> UI["index.html / client.html"]
   API -- "JSON /api/*" --> UI
 ```
 
@@ -169,7 +165,7 @@ A typical start:
 | `NodeNotFoundException.java` | The server does not know the node (`Bad_NodeIdUnknown`); the API answers 404. |
 | `SensorDetector.java` | Decides whether a variable is monitored and records why. The rules are type definition, engineering properties, an optional name pattern, and include-all (on by default). |
 | `LiveValueFilter.java` | With `live-values-only`, keeps only variables whose value is a number or boolean, single or a 1-D array, **and is changing**. This separates sensor values from static configuration and test data. |
-| `SensorRegistry.java` | The current list of sensors. It computes what was added, removed or changed, and publishes `SensorsChangedEvent` only when something did. |
+| `SensorRegistry.java` | The current list of sensors: those discovery chose, plus those monitored on demand while an owner (a Devices page) needs them, which come first for `max-monitored-items`. It computes what was added, removed or changed, and publishes `SensorsChangedEvent` only when something did. |
 | `TypeHierarchy.java` | Answers "is type A a subtype of B?", so vendor-specific subtypes of AnalogItemType are recognised. |
 | `VariableCandidate.java` | The facts about one variable that the detection rules look at. Kept separate so `SensorDetector` can be unit-tested without a server. |
 | `BrowsePathPattern.java` | The glob matching behind `exclude-paths` (`*` within one segment, `**` any depth, `?` one character). |
@@ -201,13 +197,16 @@ More detail on change detection and live values: [AUTO-DISCOVERY.md](AUTO-DISCOV
 | `DeviceIndex.java` | **Which device each variable belongs to**, on the inventory alone. Standard mode: the nearest device of `DeviceClassifier` above it over all its parents, with folders, sub-groups and plain Objects on the way as its parts, and the structure rule as fallback; sub-devices get their parent. Structure mode: the nearest Object above it that is not a folder, ParameterSet or MethodSet (the rule used first). Metadata, alarms, conditions, state machines and excluded paths belong to no device. Splits members into properties (nameplate marked), values and methods. |
 | `DeviceService.java` | Builds the index from `NodeRegistry` in the mode of `opcua.devices.detection` (again after each discovery run) and tells folders, alarms and device types apart with the server's ObjectTypeTree (by type name while disconnected or while the tree is still being read); adds unit, range, access level and monitoring state from `SensorRegistry`, and fresh values from one batched Read. |
 | `DeviceNotFoundException.java` | No device has the requested NodeId (404). |
+| `DeviceLiveService.java` | **The Devices page's live stream**: `GET /api/devices/live` opens a session per page (registered with `HandlerDispatcher`), `PUT /api/devices/live/{session}` sets the devices it shows; their data variables that discovery did not choose are monitored on demand (`SensorRegistry.acquire`) until the page stops showing them or closes. Events go through the `devices-live` thread with a bounded queue. At most 20 sessions and 2000 variables each. |
+| `DeviceLiveSession.java` | One open page as a `SensorHandler`: matches the watched variables and queues their readings for its stream. |
+| `LiveSessionNotFoundException.java`, `LiveSessionLimitException.java` | A closed session (404), too many pages open (503). |
 
 ### `handler/`: per-sensor handlers
 
 | File | Purpose |
 |---|---|
 | `SensorHandler.java` | The interface for logic attached to particular sensors: `name`, `matches(SensorDefinition)`, `offer(ForwardedReading)` (called on the `opcua-data` thread, must never block), `status`, `start`, `stop`. Any Spring bean implementing it is attached too. |
-| `HandlerDispatcher.java` | Creates an `HttpForwardHandler` per entry of `opcua.handlers`, keeps the map sensor → handlers (rebuilt on `SensorsChangedEvent` on the `opcua-handlers` thread, with each sensor's device from `DeviceService` every 30 s), hands every `SensorReadingEvent` to the handlers of its sensor, and passes the current value on to a handler that newly matches a sensor. |
+| `HandlerDispatcher.java` | Creates an `HttpForwardHandler` per entry of `opcua.handlers`, takes handlers at runtime too (`register`, `unregister`: the Devices pages), keeps the map sensor → handlers (rebuilt on `SensorsChangedEvent` on the `opcua-handlers` thread, with each sensor's device from `DeviceService` every 30 s), hands every `SensorReadingEvent` to the handlers of its sensor, and passes the current value on to a handler that newly matches a sensor. |
 | `HttpForwardHandler.java` | Forwards readings to another application: a bounded buffer (oldest dropped when full), one sender thread `handler-<name>` that POSTs JSON batches by size or time, retries a failed batch with back-off, sends the latest value of every matched sensor ahead of the buffer after an outage, and flushes for at most 2 s on stop. |
 | `ForwardedReading.java` | What is sent for one reading: server, NodeId, path (the one below the device when there is one) and all paths, name, device, value, data type, unit, quality, StatusCode and timestamps. |
 | `HandlerStatus.java` | One handler's state for `GET /api/handlers`: target, header names, matched sensors, sent, batches, dropped, buffered, failed attempts, last success and error. |
@@ -269,7 +268,7 @@ the services so the API stays stable when the internals change.
 | `application-secure.yml` | Profile `secure`: Basic256Sha256 + SignAndEncrypt + username and password. |
 | `logback-spring.xml` | Console logging plus the in-memory appender for the UI's log panel. |
 | `static/index.html` | **The client workbench**, laid out like a desktop OPC UA client:<br>• menu bar, toolbar and status bar;<br>• Project panel and the lazy Address Space tree from Root (an icon per NodeClass);<br>• Data Access View: monitored items with value, DataType, both timestamps and StatusCode, live from SSE (sortable, filterable, resizable columns);<br>• Node Inventory (`/api/nodes`) and Server Diagnostics tabs;<br>• Attributes and References of the selected node;<br>• the Connect and Certificates dialogs, and the Certificate validation prompt when the client rejects a server certificate;<br>• the log window.<br>Light and dark theme; panel and column sizes are kept in `localStorage`. |
-| `static/devices.html` | The **Devices** page: only the devices (`/api/devices`), as a tree: top-level devices with their parts (`parentDevice`) inside, at every level, with path, type, the rule that found each ("found by") and counts; the filter also finds parts and opens their parents. Opening a device shows an info bar (name, type, found by, path, properties with nameplate marked, Online/Offline, Read now), its object's attributes on request, its values as round tiles (ring colour by kind and quality; icon, value and unit, name, quality, data type, age) and its methods: monitored values from SSE, the others read every 5 s; a tile opens to all its attributes. Light and dark follow the system. |
+| `static/devices.html` | The **Devices** page: only the devices (`/api/devices`), as a tree: top-level devices with their parts (`parentDevice`) inside, at every level, with path, type, the rule that found each ("found by") and counts; the filter also finds parts and opens their parents. Opening a device shows an info bar (name, type, found by, path, properties with nameplate marked, Online/Offline, Read now), its object's attributes on request, its values as round tiles (ring colour by kind and quality; icon, value and unit, name, quality, data type, age) and its methods. All values of the open devices stream live over the page's own stream (`/api/devices/live`, a per-sensor handler; values discovery did not choose are monitored while shown); only values that cannot be monitored are read every 5 s. A tile opens to all its attributes. Light and dark follow the system. |
 | `static/client.html` | The "Client view" page, with these panels:<br>• the session;<br>• the subscription, requested vs. revised;<br>• traffic and quality charts;<br>• monitored items with sparklines;<br>• a detail chart with Read-now;<br>• endpoints and namespaces;<br>• discovery and change detection;<br>• the client log. |
 
 Both pages are plain HTML and JavaScript served by Spring Boot, so there is no separate front-end
@@ -282,7 +281,7 @@ build. They load data from `/api/*` and stay current through the SSE stream `/ap
 | `discovery/SensorDetectorTest` | unit | The detection rules, including vendor subtypes and decoys such as Setpoint. |
 | `discovery/LiveValueFilterTest` | unit | Live vs. static values, generic DataTypes, arrays, slow and late values. |
 | `discovery/BrowsePathPatternTest` | unit | The `exclude-paths` glob semantics. |
-| `discovery/SensorRegistryTest` | unit | The added / removed / changed diff, and no event for an unchanged rescan. |
+| `discovery/SensorRegistryTest` | unit | The added / removed / changed diff, and no event for an unchanged rescan. On-demand variables: kept while an owner needs them and across rescans, first for the item limit, discovery's definition wins. |
 | `discovery/NodeRegistryTest` | unit | Every NodeClass kept and counted; a node reached twice listed once. |
 | `device/DeviceIndexTest` | unit | The structure rule: nearest non-folder Object over all parents, ParameterSet and folders passed through, properties, alarms and excluded paths, cycles. |
 | `device/DeviceClassifierTest` | unit | Every standard rule on synthetic address spaces (Prosys-like, DI, Machinery, gateway folders), absorbed parts, sub-devices, rules switched off, and the demo layout giving the same devices as the structure rule. |
@@ -301,8 +300,9 @@ build. They load data from `/api/*` and stay current through the SSE stream `/ap
 | `it/ConnectionSwitchIT` | integration | Two demo servers: the Connect dialog's API switches from A to B with a user name, disconnects, and returns to A; sensors follow the server, and the password is neither stored, returned nor logged. |
 | `connection/ServerTrustStoreTest`, `connection/CertificateServiceTest`, `model/CertificateInfoTest` | unit | The trust list with Milo's validator: quarantine, trust (also with a CA), remove trust, delete; thumbprint validation; certificate details. `connection/TestCertificates` builds self-signed and CA-issued test certificates. |
 | `it/SecureUsernameConnectionIT` | integration | Certificate trust through the REST API (connected before the next scheduled retry), the client certificate download, removing and restoring trust, invalid requests; the encrypted connection and username login; checks the password never appears. |
-| `handler/HttpForwardHandlerTest`, `handler/HandlerDispatcherTest`, `config/HandlerSettingsTest` | unit | Forwarding against a JDK HttpServer: matching, batches by size and time, headers, retry in order, the snapshot after an outage (ahead of the buffer), dropping the oldest, the stop flush; routing to the matching handlers with the device; the handler settings and their validation. `handler/TestReceiver` is the HTTP receiver. |
+| `handler/HttpForwardHandlerTest`, `handler/HandlerDispatcherTest`, `config/HandlerSettingsTest` | unit | Forwarding against a JDK HttpServer: matching, batches by size and time, headers, retry in order, the snapshot after an outage (ahead of the buffer), dropping the oldest, the stop flush; routing to the matching handlers with the device; a handler registered at runtime gets current values, then readings until unregistered; the handler settings and their validation. `handler/TestReceiver` is the HTTP receiver. |
 | `it/HandlerIT` | integration | A handler for `**/AHU1/**` against a local HTTP receiver: AHU1's sensors arrive with their device and nothing else does; `/api/handlers` shows them sent. |
+| `it/DeviceLiveIT` | integration | A Devices page stream watching AHU1: only AHU1's readings arrive, including its Setpoint, which is monitored only while the page shows it; released when the page stops showing it or closes; shared by two pages. |
 | `it/DemoServerFixture` | helper | Starts and stops the demo server on a free port with its own temporary folders. |
 
 Unit tests run with `./mvnw test`. `./mvnw verify` also runs the `*IT` integration tests.
@@ -320,6 +320,7 @@ own:
 | `opcua-data` | Turning notifications into readings and publishing them. |
 | `sse-broadcast` | Writing events to the browsers. |
 | `opcua-handlers` | Matching sensors to handlers, and their devices every 30 s. |
+| `devices-live` | Writing events to the Devices pages' live streams. |
 | `handler-<name>` | One per forwarding handler: batching, sending, retrying. |
 
 ---
@@ -334,34 +335,3 @@ own:
 | `SensorNamespace.java` | The simulated address space: BACnet devices and a Plant boiler as sensors, Favorites with a reference cycle, and decoys (Setpoint, PollRate, SiteName). Also provides `addRuntimeSensor` and `removeRuntimeNodes`, with model change events, for the tests. |
 | `DiNamespace.java` | Optional (`demo.di-devices: true`): devices modelled after the OPC UA Devices specification in the DI namespace, with its official NodeIds: a DeviceSet with a DeviceType subtype instance and a plain child, and an Object with a nameplate interface. Off by default. |
 | `AutoTrustCertificateValidator.java` | Trusts every client certificate and logs a warning that this is not for production. |
-
----
-
-## 4. The data app: `data-app/`
-
-A separate Spring Boot application (port 8090) that receives what the client's forwarding handlers
-send, stores it and shows it live. It does not talk OPC UA. See README section 12 and
-[HOW-IT-WORKS.md](HOW-IT-WORKS.md) section 7.4.
-
-```
-data-app/
-├── pom.xml                  Spring Web, Validation, H2 2.4 (plain JDBC); test: spring-boot-starter-test
-└── src/
-    ├── main/java/com/example/opcuademo/dataapp/
-    ├── main/resources/application.yml   port 8090, dataapp.* settings
-    ├── main/resources/static/index.html the page
-    └── test/java/...                     repository and API tests
-```
-
-| File | Purpose |
-|---|---|
-| `DataAppApplication.java` | Entry point; turns on the scheduled retention job. |
-| `DataAppProperties.java` | The `dataapp.*` settings: database URL, optional API key (masked in the log), retention hours, max rows, max batch, max history value length. |
-| `Model.java` | The JSON shapes: the incoming batch and reading (as the client's `ForwardedReading`), the sensor row, history points, stats. |
-| `ReadingRepository.java` | H2 through plain JDBC and H2's connection pool. Creates the tables `sensor` (metadata, device, latest value) and `reading` (history) at start; stores a batch in one transaction, skipping a reading sent twice and keeping an older reading out of the latest value; history queries, counts, and deleting old rows in chunks. |
-| `IngestService.java` | Stores a batch, counts batches per handler, tells open pages, and every 5 minutes deletes readings past the retention time or the row limit. |
-| `ApiController.java` | `POST /api/readings` (API key and batch size checks), `GET /api/sensors`, `/api/history`, `/api/stats`, `/api/stream`. |
-| `LiveStream.java` | The SSE stream: the updated sensor rows after each batch, and a keep-alive every 15 s. |
-| `static/index.html` | Sensors grouped by device, live; the filter; per sensor the history chart (numbers, true/false as a step line) with crosshair and keyboard steps, and the readings table. Light and dark. |
-| `ReadingRepositoryTest`, `ApiControllerTest` | Unit tests on H2 in memory and with MockMvc. |
-

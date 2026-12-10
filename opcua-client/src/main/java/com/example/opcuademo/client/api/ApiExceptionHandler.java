@@ -7,6 +7,8 @@ import com.example.opcuademo.client.connection.EndpointChangeNotAllowedException
 import com.example.opcuademo.client.connection.NotConnectedException;
 import com.example.opcuademo.client.connection.OpcUaServiceException;
 import com.example.opcuademo.client.device.DeviceNotFoundException;
+import com.example.opcuademo.client.device.LiveSessionLimitException;
+import com.example.opcuademo.client.device.LiveSessionNotFoundException;
 import com.example.opcuademo.client.discovery.DiscoveryInProgressException;
 import com.example.opcuademo.client.discovery.NodeNotFoundException;
 import com.example.opcuademo.client.model.StatusCodeInfo;
@@ -31,7 +33,7 @@ public class ApiExceptionHandler {
   private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
   @ExceptionHandler({SensorNotFoundException.class, NodeNotFoundException.class, CertificateNotFoundException.class,
-      DeviceNotFoundException.class})
+      DeviceNotFoundException.class, LiveSessionNotFoundException.class})
   ResponseEntity<ApiError> notFound(RuntimeException e, HttpServletRequest request) {
     return error(HttpStatus.NOT_FOUND, e.getMessage(), request, null);
   }
@@ -52,7 +54,7 @@ public class ApiExceptionHandler {
     return error(HttpStatus.FORBIDDEN, e.getMessage(), request, null);
   }
 
-  @ExceptionHandler({NotConnectedException.class, CertificatesUnavailableException.class})
+  @ExceptionHandler({NotConnectedException.class, CertificatesUnavailableException.class, LiveSessionLimitException.class})
   ResponseEntity<ApiError> notConnected(RuntimeException e, HttpServletRequest request) {
     return error(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage(), request, null);
   }

@@ -192,14 +192,17 @@
     <span class="legend"><i style="border-color:var(--k-other)"></i>text or other</span>
     <span class="legend"><i style="border-color:var(--warning)"></i>uncertain quality</span>
     <span class="legend"><i style="border-color:var(--critical)"></i>bad quality</span>
-    Values marked <b>live</b> stream from the subscription; the others are read from the server every
-    <span id="poll-seconds">5</span> s while their device is open. Click a value for all its attributes.
+    While a device is open, all its values are monitored and stream in <b>live</b>, each through this
+    page's own handler. A value the server will not let the client monitor is read every
+    <span id="poll-seconds">5</span> s instead, and so is everything while the live stream is down.
+    Click a value for all its attributes.
   </p>
 </footer>
 
 <script>
 'use strict';
-const POLL_MS = 5000;            // fresh Read of an open device's variables
+const POLL_MS = 5000;            // fallback Read of the values that do not stream live
+const WATCH_DELAY_MS = 200;      // groups the open/close clicks into one watch request
 const LIST_MS = 30000;           // device list reload (discovery rescans every 30 s by default)
 const TYPES_RETRY_MS = 5000;     // list reload while the server's type definitions are still being read
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -220,8 +223,8 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
-async function api(path) {
-  const res = await fetch(path);
+async function api(path, options) {
+  const res = await fetch(path, options);
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const status = body && body.opcUaStatus ? ` [${body.opcUaStatus.name}]` : '';
@@ -340,7 +343,12 @@ const S = {
   kids: new Map(),             // device nodeId -> its parts (DeviceSummary[]), in path order
   cards: new Map(),            // device nodeId -> card
   streamOpen: false,
-  snapshots: 0,
+  hellos: 0,
+  session: null,               // id of this page's live stream (GET /api/devices/live)
+  es: null,
+  watchKey: null,              // the devices last sent with PUT /api/devices/live/{session}
+  watchTimer: null,
+  notMonitored: new Map(),     // variable nodeId -> why it cannot be monitored
 };
 let cardSeq = 0;
 const isConnected = () => !!S.conn && S.conn.state === 'CONNECTED';
@@ -357,6 +365,7 @@ function applyConnection(c) {
   if (isConnected() && !wasConnected) {
     loadList();
     for (const card of S.cards.values()) if (card.open) loadDetails(card);
+    scheduleWatch(true); // a new session or server: monitor the open devices' values again
   }
 }
 async function loadConnection() {
@@ -376,6 +385,7 @@ async function loadList() {
   catch (e) { S.listError = e.message; }
   finally { S.listLoading = false; }
   renderList();
+  scheduleWatch(); // the list may have new devices or other parts for the open ones
   // Until the server's type definitions have been read, devices are grouped by type names:
   // ask again soon so the full rule replaces that grouping as soon as it can.
   clearTimeout(S.listRetry);
@@ -517,6 +527,8 @@ function renderHead(c) {
   // Inside its parent, the path below the parent is enough; the full path is in the tooltip.
   const path = parent && d.path && parent.path && d.path.startsWith(parent.path + '/') ? d.path.slice(parent.path.length + 1) : d.path;
   const partCount = (S.kids.get(d.nodeId) || []).length;
+  const liveCount = count(d.monitored, 'live', 'live');
+  c.headLive = liveCount.firstChild; // while the device is open, refreshLive shows this page's own count
   c.header.replaceChildren(...[
     chevron(),
     el('span', { class: 'dev-title' },
@@ -526,7 +538,7 @@ function renderHead(c) {
     d.detectedBy ? el('span', { class: 'tag rule', text: 'found by ' + d.detectedBy, title: d.detectedReason || '' }) : null,
     el('span', { class: 'spacer' }),
     el('span', { class: 'dev-counts' },
-      count(d.values, 'value', 'values'), count(d.monitored, 'live', 'live'),
+      count(d.values, 'value', 'values'), liveCount,
       count(d.properties, 'property', 'properties'),
       partCount ? count(partCount, 'part', 'parts') : null,
       d.methods ? count(d.methods, 'method', 'methods') : null)].filter(Boolean));
@@ -543,6 +555,7 @@ function toggle(c, open = !c.open) {
   } else {
     stopPolling(c);
   }
+  scheduleWatch(); // its values (and those of its open parts) start or stop streaming
 }
 
 async function loadDetails(c) {
@@ -578,8 +591,7 @@ function renderBody(c) {
       el('summary', { text: 'All attributes of the device object' }), attributesList(det.attributes)) : null,
     det.values.length
       ? el('div', {},
-          el('h3', {}, 'Values', el('span', { class: 'sub', text:
-            `${det.values.length} data ${det.values.length === 1 ? 'variable' : 'variables'} · ${det.values.filter(v => v.monitoring === 'MONITORED').length} live` })),
+          el('h3', {}, 'Values', c.liveCountEl = el('span', { class: 'sub' })),
           tiles(c, det.values),
           c.detailBox)
       : el('div', { class: 'muted', text: partCount
@@ -589,6 +601,32 @@ function renderBody(c) {
       el('h3', {}, 'Methods', el('span', { class: 'sub', text: 'listed, not called' })),
       el('ul', { class: 'methods' }, det.methods.map(m =>
         el('li', { title: m.nodeId }, m.name, ' ', el('span', { text: m.nodeId }))))) : null].filter(Boolean));
+  refreshLive(c);
+}
+
+/** A value streams live when this page's stream is up, its device is watched and the server lets it be monitored. */
+function isLive(c, nodeId) {
+  return S.streamOpen && !!S.session && !!c.watched && !S.notMonitored.has(nodeId);
+}
+
+/** Marks each tile live or read, and updates the count above them. */
+function refreshLive(c) {
+  if (!c.rows) return;
+  let values = 0, live = 0;
+  for (const [nodeId, row] of c.rows) {
+    if (row.property) continue;
+    values++;
+    row.live = isLive(c, nodeId);
+    if (row.live) live++;
+    const why = S.notMonitored.get(nodeId);
+    row.typeEl.textContent = [row.v.dataType, row.live ? 'live' : 'read ' + POLL_MS / 1000 + ' s'].filter(Boolean).join(' · ');
+    row.typeEl.title = row.live ? 'Monitored while this device is open; streams through this page\'s handler'
+      : why ? 'Not monitored: ' + why : 'Read every ' + POLL_MS / 1000 + ' s until it streams live';
+  }
+  if (c.headLive && c.open && c.watched) c.headLive.textContent = live;
+  if (c.liveCountEl) {
+    c.liveCountEl.textContent = `${values} data ${values === 1 ? 'variable' : 'variables'} · ${live} live`;
+  }
 }
 
 function infoBar(c, det) {
@@ -672,7 +710,7 @@ function kindOf(v, value) {
 function tiles(c, values) {
   const list = el('ul', { class: 'tiles', 'aria-label': 'Values' });
   for (const v of values) {
-    const live = v.monitoring === 'MONITORED';
+    const live = isLive(c, v.nodeId);
     const slash = v.name.lastIndexOf('/');
     const group = slash > 0 ? v.name.slice(0, slash) : '';
     const name = v.displayName || v.name.slice(slash + 1);
@@ -680,6 +718,7 @@ function tiles(c, values) {
     const valueEl = el('span', { class: 't-value' });
     const qualityEl = el('span', { class: 't-quality' });
     const ageEl = el('span', { class: 't-age' });
+    const typeEl = el('span', { class: 't-type', text: [v.dataType, live ? 'live' : 'read ' + POLL_MS / 1000 + ' s'].filter(Boolean).join(' · ') });
     const tile = el('button', { class: 'tile', type: 'button', 'aria-expanded': 'false', title: v.path },
       el('span', { class: 'tile-face' },
         iconEl,
@@ -687,9 +726,9 @@ function tiles(c, values) {
         el('span', { class: 't-group', text: group || ' ' }),
         el('span', { class: 't-name', text: name }),
         qualityEl,
-        el('span', { class: 't-type', text: [v.dataType, live ? 'live' : 'read ' + POLL_MS / 1000 + ' s'].filter(Boolean).join(' · ') }),
+        typeEl,
         ageEl));
-    const row = { v, dv: null, live, name, tile, iconEl, valueEl, qualityEl, ageEl, kind: null, icon: null };
+    const row = { v, dv: null, live, name, tile, iconEl, valueEl, qualityEl, ageEl, typeEl, kind: null, icon: null };
     c.rows.set(v.nodeId, row);
     tile.addEventListener('click', () => toggleTile(c, row));
     list.append(el('li', {}, tile));
@@ -768,7 +807,7 @@ async function toggleTile(c, row) {
   close.addEventListener('click', () => toggleTile(c, row));
   const known = el('dl', { class: 'kv' }, [
     ['Path', v.path], ['Value', row.dv ? fmtValue(row.dv.value) : null], ['Source time', row.dv ? fmtClock(row.dv.sourceTimestamp) : null],
-    ['Monitoring', v.monitoring], ['Unit', v.unit], ['Range', fmtRange(v.euRange)], ['Data type', v.dataType],
+    ['Monitoring', row.live ? 'live on this page' : S.notMonitored.has(v.nodeId) ? 'not monitored: ' + S.notMonitored.get(v.nodeId) : 'read every ' + POLL_MS / 1000 + ' s'], ['Unit', v.unit], ['Range', fmtRange(v.euRange)], ['Data type', v.dataType],
     ['Reference', v.referenceType], ['Type', v.typeDefinition], ['Access', (v.accessLevel || []).join(', ')],
   ].filter(([, value]) => value).flatMap(([k, value]) => [el('dt', { text: k }), el('dd', { text: value })]));
   const all = el('div', { class: 'muted', text: 'Loading attributes…' });
@@ -784,7 +823,7 @@ async function toggleTile(c, row) {
   }
 }
 
-/* ---------- polling of open devices ---------- */
+/* ---------- fallback reads, only for values that do not stream live ---------- */
 function startPolling(c) {
   stopPolling(c);
   c.timer = setInterval(() => poll(c), POLL_MS);
@@ -793,16 +832,20 @@ function stopPolling(c) {
   if (c.timer) clearInterval(c.timer);
   c.timer = null;
 }
+function needsReading(c) {
+  return !!c.rows && [...c.rows.values()].some(row => !row.property && !row.live);
+}
 async function poll(c, force = false) {
   // A device inside a closed parent stays open but is not shown: no reads until it is.
   if (!c.details || c.polling || (!force && c.section.offsetParent === null)) return;
+  if (!force && !needsReading(c)) return; // every value streams live: nothing to read
   c.polling = true;
   try {
     const res = await api(devicePath(c.d.nodeId) + '/values');
     renderNotice(c, null);
     for (const [nodeId, dv] of Object.entries(res.values)) {
       const row = c.rows.get(nodeId);
-      if (row && (!row.live || !row.dv)) applyValue(c, nodeId, dv, true); // live ones come from the stream
+      if (row && (force || !row.live || !row.dv)) applyValue(c, nodeId, dv, true); // live ones come from the stream
     }
   } catch (e) {
     renderNotice(c, e.message);
@@ -811,31 +854,72 @@ async function poll(c, force = false) {
   }
 }
 
-/* ---------- stream ---------- */
+/* ---------- this page's live stream: a per-sensor handler for the devices it shows ---------- */
 function onReading(r) {
-  for (const c of S.cards.values()) if (c.open && c.rows.has(r.nodeId)) applyValue(c, r.nodeId, r, true);
+  for (const c of S.cards.values()) if (c.open && c.rows && c.rows.has(r.nodeId)) applyValue(c, r.nodeId, r, true);
 }
+
+/** The open devices that can be seen (not inside a closed parent, not filtered out). */
+function shownDevices() {
+  return [...S.cards.values()].filter(c => c.open && c.section.offsetParent !== null).map(c => c.d.nodeId).sort();
+}
+
+/** Tells the client which devices this page shows, after the clicks of the moment have settled. */
+function scheduleWatch(force = false) {
+  if (force) S.watchKey = null;
+  clearTimeout(S.watchTimer);
+  S.watchTimer = setTimeout(sendWatch, WATCH_DELAY_MS);
+}
+
+async function sendWatch() {
+  const session = S.session;
+  if (!session || !S.streamOpen) return;
+  const devices = shownDevices();
+  const key = devices.join('\n');
+  if (key === S.watchKey) return;
+  S.watchKey = key;
+  try {
+    const res = await api('/api/devices/live/' + encodeURIComponent(session), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ devices }) });
+    if (session !== S.session) return;
+    S.notMonitored = new Map(Object.entries(res.notMonitored || {}));
+    const watched = new Set(res.devices);
+    for (const c of S.cards.values()) { c.watched = watched.has(c.d.nodeId); refreshLive(c); }
+  } catch (e) {
+    S.watchKey = null;
+    if (e.status === 404 && S.es) { S.es.close(); connectStream(); } // the client forgot the stream: open a new one
+    else S.watchTimer = setTimeout(sendWatch, POLL_MS);
+  }
+}
+
 function connectStream() {
-  const es = new EventSource('/api/stream');
+  const es = new EventSource('/api/devices/live');
+  S.es = es;
   const seen = () => { if (!S.streamOpen) { S.streamOpen = true; renderStream(); } };
-  es.onopen = seen;
-  es.onerror = () => { S.streamOpen = false; renderStream(); };
-  es.addEventListener('snapshot', (e) => {
-    seen();
+  const down = () => {
+    S.streamOpen = false;
+    S.session = null;
+    renderStream();
+    for (const c of S.cards.values()) refreshLive(c); // the fallback reads take over
+  };
+  es.onerror = down;
+  es.addEventListener('hello', (e) => {
     const d = JSON.parse(e.data);
-    if (S.snapshots++ > 0) loadList(); // reconnected, possibly to a restarted client
+    seen();
+    S.session = d.session;
+    if (S.hellos++ > 0) loadList(); // reconnected, possibly to a restarted client
     applyConnection(d.connection);
-    (d.readings || []).forEach(onReading);
+    scheduleWatch(true);
   });
   es.addEventListener('reading', (e) => { seen(); onReading(JSON.parse(e.data)); });
   es.addEventListener('connection', (e) => { seen(); applyConnection(JSON.parse(e.data)); });
-  es.addEventListener('sensors', () => { seen(); loadList(); });
+  es.addEventListener('sensors', () => { seen(); scheduleWatch(true); loadList(); });
   es.addEventListener('keepalive', seen);
 }
 
 /* ---------- wiring ---------- */
 $('poll-seconds').textContent = POLL_MS / 1000;
-$('filter').addEventListener('input', renderList);
+$('filter').addEventListener('input', () => { renderList(); scheduleWatch(); });
 $('collapse-all').addEventListener('click', () => { for (const c of S.cards.values()) if (c.open) toggle(c, false); });
 renderStream();
 connectStream();

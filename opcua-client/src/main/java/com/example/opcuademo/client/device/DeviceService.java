@@ -162,6 +162,15 @@ public class DeviceService {
         nodes.updatedAt(), indexed.tree() != null, devices);
   }
 
+  /**
+   * The data variables of a device (not its properties or methods), as discovery recorded them.
+   *
+   * @throws DeviceNotFoundException if no device has this NodeId
+   */
+  public List<NodeSummary> dataVariables(String nodeId) {
+    return find(nodeId).members().stream().filter(m -> m.kind() == Kind.VALUE).map(Member::node).toList();
+  }
+
   /** @throws DeviceNotFoundException if no device has this NodeId */
   public DeviceDetails details(String nodeId) {
     Device device = find(nodeId);

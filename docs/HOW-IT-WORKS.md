@@ -1,8 +1,8 @@
 # How the client works
 
 This document explains the runtime logic of the client (`opcua-client`): how it connects, discovers
-the address space, copes with changed NodeIds, decides which data it collects, and forwards it to
-other applications. It describes
+the address space, copes with changed NodeIds, decides which data it collects, and hands it to
+per-sensor handlers (forwarding to other applications, and the Devices page's live stream). It describes
 what the code does, not how to set it up. For setup, usage, configuration and the REST API see the
 [README](../README.md). For change detection in detail (rescans, model change events, the
 live-value filter) see [AUTO-DISCOVERY.md](AUTO-DISCOVERY.md). For the OPC UA standards behind
@@ -422,7 +422,7 @@ flowchart TD
   L -- yes --> LV{"number or boolean,<br/>and updating?"}
   LV -- "no (notLive)" --> INV
   LV -- yes --> S
-  S --> M{"within<br/>max-monitored-items?"}
+  S --> M{"within<br/>max-monitored-items?<br/>(on-demand ones first)"}
   M -- yes --> MI["MonitoredItem"]
   M -- no --> LR["LIMIT_REACHED<br/>(listed, not monitored)"]
 ```
@@ -430,6 +430,9 @@ flowchart TD
 **Properties are never monitored.** HasProperty children (EngineeringUnits, EURange, a nameplate)
 are metadata of their parent. So is a PropertyType variable reached another way, e.g. through a
 DI-style `Identification` folder that Organizes the nameplate.
+
+A variable discovery does not choose is still monitored **on demand** while a Devices page shows
+its device (7.4).
 
 ### 5.2 Detection rules
 
@@ -506,14 +509,16 @@ subscription with a Read at maxAge 0.
 ### 5.6 How values reach the pages
 
 `web/SseBroadcaster.java` serves `GET /api/stream`. All events go through one `sse-broadcast` thread
-with a bounded queue (10,000), so a slow browser never holds up the data path.
+with a bounded queue (10,000), so a slow browser never holds up the data path. `index.html` and
+`client.html` use it; `devices.html` has a stream of its own with only the readings of the devices
+it shows (7.4).
 
 | Event | Sent when | Data | Pages |
 |---|---|---|---|
 | `snapshot` | A page opens the stream | connection info and the latest reading of every sensor | all three fill their views |
 | `reading` | Every notification | one `SensorReading` | update the row, chart or device table |
 | `connection` | State change, target change, failed connection attempt | `ConnectionInfo`, as `GET /api/connection` | status, session, certificate prompt |
-| `sensors` | The sensor list changed | `trigger`, `count`, `added`, `removed`, `changed` | `index.html` reloads the Data Access View; `client.html` reloads and tags rows *new* or *updated* for 60 s; `devices.html` reloads the device list |
+| `sensors` | The sensor list changed | `trigger`, `count`, `added`, `removed`, `changed` | `index.html` reloads the Data Access View; `client.html` reloads and tags rows *new* or *updated* for 60 s |
 | `log` | A client log line, INFO and above | `LogEntry` | log panels of `index.html` and `client.html` |
 | `keepalive` | Every 15 s | time, state, stale flag, sensor count | keeps proxies from closing the stream; `index.html` re-reads `/api/connection` |
 
@@ -621,8 +626,9 @@ flowchart TD
 * `GET /api/devices/{nodeId}`: the device Object's attributes and the current values of all its
   properties and data variables, read **fresh in one batched Read**. When the read fails (not
   connected), the last monitored values are returned with `readError` set.
-* `GET /api/devices/{nodeId}/values`: the fresh values only. The page calls it every 5 s while a
-  device is open; values that are also monitored stream live through SSE (5.6) in between.
+* `GET /api/devices/{nodeId}/values`: the fresh values only. The page calls it for **Read now**,
+  and every 5 s only for values that do not stream live (7.4), or for all of them while its live
+  stream is down.
 
 ### 6.6 What the Devices page shows, and what it leaves out
 
@@ -656,8 +662,9 @@ No code change is needed:
 ## 7. Per-sensor handlers
 
 A handler is logic attached to particular sensors. The configured ones forward readings to another
-application over HTTP (`opcua.handlers`, README section 12); the data app in this repository is
-such an application. With no handler configured, none of this runs.
+application over HTTP (`opcua.handlers`, README section 12). Each open Devices page also gets one,
+at runtime, for the devices it shows (7.4). With no handler configured and no Devices page open,
+none of this runs.
 
 ### 7.1 The pieces
 
@@ -668,9 +675,11 @@ such an application. With no handler configured, none of this runs.
 | `HandlerDispatcher` | `handler/HandlerDispatcher.java` | starts the handlers, keeps the map sensor → handlers, hands each reading to its handlers |
 | `ForwardedReading` | `handler/ForwardedReading.java` | what is sent: the reading plus server, paths, unit and device |
 | Status | `api/HandlerController.java`, `handler/HandlerStatus.java` | `GET /api/handlers`, gauges `opcua.handler.*` |
+| Devices page handler | `device/DeviceLiveService.java`, `device/DeviceLiveSession.java` | one per open page: the variables of the devices it shows, sent over its SSE stream (7.4) |
 
-Handlers come from two places: the settings (one `HttpForwardHandler` each) and any Spring bean
-that implements `SensorHandler`.
+Handlers come from three places: the settings (one `HttpForwardHandler` each), any Spring bean
+that implements `SensorHandler`, and `HandlerDispatcher.register` at runtime (the Devices pages;
+`unregister` detaches them).
 
 ### 7.2 Which sensors a handler gets
 
@@ -694,9 +703,10 @@ sequenceDiagram
   replaced as a whole; readings in between use the old one.
 * The device of each sensor comes from `DeviceService.devicesByVariable()` (section 6.4). It is
   asked again every 30 s, because the grouping can change once the server's type trees are read.
-* A sensor that is new to a handler (new sensor, or a handler that matches it after a rescan) has
-  its latest reading from `ReadingStore` passed on at once, so the handler does not wait for the
-  next change of a value that rarely changes.
+* A handler newly attached to a sensor (a new sensor, a handler that matches it after a rescan,
+  or a handler registered at runtime) gets the sensor's latest reading from `ReadingStore` at
+  once, so it does not wait for the next change of a value that rarely changes. Handlers that
+  already had the sensor do not get it again.
 
 ### 7.3 From reading to the other application
 
@@ -706,7 +716,7 @@ flowchart LR
   E --> D["HandlerDispatcher.onReading<br/>map lookup"]
   D -- "offer: queue.offer,<br/>drop the oldest if full" --> Q[("buffer<br/>buffer-capacity")]
   Q --> S["sender thread handler-&lt;name&gt;<br/>batch-size or flush-interval-ms"]
-  S -- "POST JSON" --> T["target, e.g. data-app"]
+  S -- "POST JSON" --> T["target application"]
   T -- "2xx" --> S
   T -- "error / no answer" --> R["same batch again after<br/>1 s, 2 s, 4 s … max-backoff-ms"]
   R --> S
@@ -723,8 +733,8 @@ flowchart LR
   (counted in `dropped`).
 * The first success after a failure is followed at once by the **snapshot**: the latest reading of
   every matched sensor, sent in batches ahead of the queue (so a full queue cannot drop it). A
-  target that was restarted gets the values that never change; the backlog that follows may be
-  older than the snapshot, which the data app files into the history without replacing a newer
+  target that was restarted gets the values that never change. The backlog that follows may be
+  older than the snapshot: a target should compare `sourceTimestamp` before replacing a newer
   latest value.
 * `stop` sends what is left for at most 2 s. The dispatcher's `SmartLifecycle` phase is below the
   subscription service's: it starts before the first reading and stops after the last one.
@@ -732,22 +742,53 @@ flowchart LR
 Delivery is therefore at most once, in order, with a bounded loss when the target is down longer
 than the buffer lasts. Readings are not written to disk on the client side.
 
-### 7.4 The data app
+### 7.4 The Devices page's live stream
 
-`data-app` is a separate Spring Boot application (`com.example.opcuademo.dataapp`):
+Every open Devices page is a handler of its own, registered at runtime
+(`device/DeviceLiveService.java`, `device/DeviceLiveSession.java`):
 
-* `ApiController` takes `POST /api/readings` (optional `X-Api-Key`, compared in constant time; at
-  most `max-batch` readings), and serves `/api/sensors`, `/api/history`, `/api/stats` and the SSE
-  stream.
-* `ReadingRepository` stores a batch in one transaction in H2 (plain JDBC, `JdbcConnectionPool`):
-  a row per reading in `reading`, and the sensor's metadata, device and latest value in `sensor`.
-  It keeps each sensor's latest timestamp, value and quality in memory to skip a reading sent twice
-  and to keep an older reading out of the latest value. Values longer than
-  `max-history-value-chars` keep only their length in the history.
-* `IngestService` counts batches per handler and, every 5 minutes, deletes readings older than
-  `retention-hours` and the oldest beyond `max-rows`.
-* `LiveStream` sends the updated sensor rows to open pages after each batch (`sensors` event).
-* `static/index.html` groups the sensors by device and draws the history of the selected one.
+```mermaid
+sequenceDiagram
+  participant P as devices.html
+  participant L as DeviceLiveService
+  participant D as HandlerDispatcher
+  participant R as SensorRegistry
+  participant S as SensorSubscriptionService
+  P->>L: GET /api/devices/live (SSE)
+  L->>D: register(session)
+  L-->>P: hello {session, connection}
+  P->>L: PUT /api/devices/live/{session} {devices: [open, visible devices]}
+  L->>L: the devices' data variables (DeviceService.dataVariables)
+  L->>L: read those discovery did not choose once (DataType, can they be read?)
+  L->>R: acquire(session, those variables): rule ON_DEMAND
+  R->>S: SensorsChangedEvent "on demand": MonitoredItems added
+  R->>D: SensorsChangedEvent: routes rebuilt, the session now matches its variables
+  D-->>P: current value of each watched variable, then every new reading
+  P->>L: PUT … {devices: []}, or the page closes
+  L->>R: release / releaseAll(session): MonitoredItems removed if no page needs them
+```
+
+* The session's `matches` is "is this one of the watched variables", so the stream carries only
+  those readings, as `ForwardedReading` JSON. Readings go through the `devices-live` thread with a
+  bounded queue (20,000): a slow page never holds up the data path; a full queue drops and counts.
+* **On demand**: the registry keeps, next to what discovery chose, the variables that owners
+  (sessions) asked for, with the owners of each. `replaceAll` (discovery) leaves them alone; the
+  last owner letting go removes one. They come first in `SensorRegistry.prioritized()`, which the
+  subscription uses for `max-monitored-items`, because a user is looking at them. A variable
+  discovery also chooses keeps discovery's definition. `GET /api/sensors` lists them with rule
+  `ON_DEMAND`.
+* Not asked for: variables whose read returned `Bad_NotReadable`, `Bad_UserAccessDenied`,
+  `Bad_NodeIdUnknown` or `Bad_AttributeIdInvalid`. They are returned in `notMonitored`, and the
+  page reads them every 5 s.
+* The page sends the watched set again (at most every 200 ms) when a device is opened or closed,
+  the filter changes, the device list reloads, the stream reconnects or the session comes back.
+  `sensors` events with the trigger "on demand" are not passed to the pages, so opening a device
+  does not make every page reload its list.
+* A closed page is noticed at the next event sent to it (a reading, or the keep-alive every 15 s):
+  the session is unregistered and its variables released. A server switch releases every
+  session's variables; the pages send their devices again once connected.
+* Limits: 20 sessions (503 for more), 2000 variables per session. Properties are not watched:
+  the page reads them when a device is opened and with **Read now**.
 
 ---
 
@@ -779,4 +820,4 @@ than the buffer lasts. Readings are not written to disk on the client side.
 | Interfaces read during discovery | `AddressSpaceCrawler.readInterfaces`, `AddressSpaceBrowser.interfacesOf` |
 | Which sensors a handler gets, routing, the device per sensor | `handler/HandlerDispatcher.java` (`rebuild`, `onReading`); settings `handlers` |
 | Batching, retries, buffer, snapshot | `handler/HttpForwardHandler.java` (`run`, `fill`, `send`, `sendSnapshot`) |
-| What the data app stores and keeps | `data-app/.../ReadingRepository.java`, `IngestService.java`; settings `dataapp.*` |
+| The Devices page's live stream, on-demand monitoring | `device/DeviceLiveService.java` (`watch`), `SensorRegistry.acquire`, `release`, `prioritized` |

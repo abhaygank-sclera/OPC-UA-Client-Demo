@@ -140,6 +140,37 @@ class HandlerDispatcherTest {
   }
 
   @Test
+  void aHandlerRegisteredAtRuntimeGetsCurrentValuesThenReadingsUntilItIsUnregistered() {
+    SensorDefinition a = HttpForwardHandlerTest.sensor("A", "Objects/Line/A");
+    SensorDefinition b = HttpForwardHandlerTest.sensor("B", "Objects/Other/B");
+    when(registry.all()).thenReturn(List.of(a, b));
+    when(devices.devicesByVariable()).thenReturn(Map.of());
+    when(store.latest(a.nodeId())).thenReturn(Optional.of(reading(a, 3)));
+    Recorder everything = new Recorder("everything", "Objects/");
+    dispatcher = dispatcher(everything);
+    dispatcher.start();
+    await().atMost(Duration.ofSeconds(5)).until(() -> dispatcher.status().get(0).matchedSensors() == 2);
+    everything.received.clear();
+
+    Recorder page = new Recorder("devices-page", "Objects/Line/");
+    dispatcher.register(page);
+
+    await().atMost(Duration.ofSeconds(5)).until(() -> page.received.size() == 1);
+    assertThat(page.received.get(0).value()).as("the current value of A, already routed to another handler").isEqualTo(3.0);
+    assertThat(everything.received).as("the other handler does not get it again").isEmpty();
+
+    dispatcher.onReading(new SensorReadingEvent(this, reading(a, 4), null));
+    dispatcher.onReading(new SensorReadingEvent(this, reading(b, 5), null));
+    assertThat(page.received).extracting(ForwardedReading::value).containsExactly(3.0, 4.0);
+
+    dispatcher.unregister(page);
+    await().atMost(Duration.ofSeconds(5)).until(() -> dispatcher.status().size() == 1);
+    dispatcher.onReading(new SensorReadingEvent(this, reading(a, 6), null));
+    await().atMost(Duration.ofSeconds(5)).until(() -> everything.received.size() == 3);
+    assertThat(page.received).hasSize(2);
+  }
+
+  @Test
   void withoutHandlersNothingIsRouted() {
     dispatcher = dispatcher();
     dispatcher.start();

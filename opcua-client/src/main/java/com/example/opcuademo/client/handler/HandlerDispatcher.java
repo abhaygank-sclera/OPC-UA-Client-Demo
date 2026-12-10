@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -55,7 +56,10 @@ public class HandlerDispatcher implements SmartLifecycle {
   private final ReadingStore store;
   private final DeviceService devices;
   private final OpcUaConnectionManager connection;
-  private final List<SensorHandler> handlers;
+  /** From the settings and Spring beans; fixed after construction. */
+  private final List<SensorHandler> configured;
+  /** Registered at runtime, e.g. one per open Devices page. */
+  private final List<SensorHandler> dynamic = new CopyOnWriteArrayList<>();
   private final ScheduledExecutorService worker =
       Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "opcua-handlers");
@@ -67,6 +71,8 @@ public class HandlerDispatcher implements SmartLifecycle {
   private volatile Map<String, Integer> matched = Map.of();
   private volatile Map<String, DeviceRef> deviceOf = Map.of();
   private volatile boolean running;
+  /** Only touched on the worker thread. */
+  private Map<String, Integer> loggedCounts = Map.of();
 
   public HandlerDispatcher(
       OpcUaClientProperties props,
@@ -92,11 +98,11 @@ public class HandlerDispatcher implements SmartLifecycle {
       all.add(bean);
       log.info("Handler {}: {}", bean.name(), bean.getClass().getName());
     });
-    this.handlers = List.copyOf(all);
-    if (handlers.isEmpty()) {
+    this.configured = List.copyOf(all);
+    if (configured.isEmpty()) {
       log.info("Handlers: none configured (opcua.handlers)");
     }
-    for (SensorHandler handler : handlers) {
+    for (SensorHandler handler : configured) {
       String tag = handler.name();
       metrics.gauge("opcua.handler.sent", "Readings a handler has delivered", "handler", tag, () -> handler.status().sent());
       metrics.gauge("opcua.handler.dropped", "Readings a handler dropped because its buffer was full", "handler", tag,
@@ -111,19 +117,22 @@ public class HandlerDispatcher implements SmartLifecycle {
   @Override
   public void start() {
     running = true;
-    if (handlers.isEmpty()) {
-      return;
+    configured.forEach(SensorHandler::start);
+    if (!configured.isEmpty()) {
+      submit(this::rebuild);
     }
-    handlers.forEach(SensorHandler::start);
-    submit(this::rebuild);
-    worker.scheduleWithFixedDelay(this::refreshDevices, DEVICE_REFRESH_S, DEVICE_REFRESH_S, TimeUnit.SECONDS);
+    worker.scheduleWithFixedDelay(() -> {
+      if (!handlers().isEmpty()) {
+        refreshDevices();
+      }
+    }, DEVICE_REFRESH_S, DEVICE_REFRESH_S, TimeUnit.SECONDS);
   }
 
   @Override
   public void stop() {
     running = false;
     worker.shutdownNow();
-    handlers.forEach(handler -> {
+    handlers().forEach(handler -> {
       try {
         handler.stop();
       } catch (RuntimeException e) {
@@ -167,9 +176,46 @@ public class HandlerDispatcher implements SmartLifecycle {
 
   @EventListener
   public void onSensorsChanged(SensorsChangedEvent event) {
-    if (!handlers.isEmpty()) {
+    if (!handlers().isEmpty()) {
       submit(this::rebuild);
     }
+  }
+
+  // endregion
+
+  // region handlers registered at runtime
+
+  /** Starts the handler and attaches it to the sensors it matches (asynchronously). */
+  public void register(SensorHandler handler) {
+    handler.start();
+    dynamic.add(handler);
+    submit(this::rebuild);
+  }
+
+  /** Detaches and stops the handler. */
+  public void unregister(SensorHandler handler) {
+    if (dynamic.remove(handler)) {
+      submit(this::rebuild);
+      try {
+        handler.stop();
+      } catch (RuntimeException e) {
+        log.debug("Handler {} did not stop cleanly: {}", handler.name(), e.toString());
+      }
+    }
+  }
+
+  /** Works out the routes again, e.g. after a handler changed which sensors it matches. */
+  public void refresh() {
+    submit(this::rebuild);
+  }
+
+  private List<SensorHandler> handlers() {
+    if (dynamic.isEmpty()) {
+      return configured;
+    }
+    List<SensorHandler> all = new ArrayList<>(configured);
+    all.addAll(dynamic);
+    return all;
   }
 
   // endregion
@@ -177,17 +223,19 @@ public class HandlerDispatcher implements SmartLifecycle {
   /** Counters and state of every handler. */
   public List<HandlerStatus> status() {
     Map<String, Integer> counts = matched;
-    return handlers.stream()
+    return handlers().stream()
         .map(h -> h.status().withMatchedSensors(counts.getOrDefault(h.name(), 0)))
         .toList();
   }
 
   /**
-   * Works out the routes again. A sensor attached for the first time also gets its current value
-   * passed on: its first notification may have arrived before its route existed. The devices are
-   * refreshed afterwards, because that may wait for the server's ObjectTypeTree.
+   * Works out the routes again. A handler newly attached to a sensor also gets the sensor's current
+   * value passed on: the sensor's first notification may have arrived before the route existed, and
+   * a handler registered later has seen none. The devices are refreshed afterwards, because that may
+   * wait for the server's ObjectTypeTree.
    */
   private void rebuild() {
+    List<SensorHandler> handlers = handlers();
     Map<String, Route> previous = routes;
     Map<String, Route> next = new HashMap<>();
     Map<String, Integer> counts = new LinkedHashMap<>();
@@ -210,17 +258,26 @@ public class HandlerDispatcher implements SmartLifecycle {
     }
     routes = Map.copyOf(next);
     matched = Map.copyOf(counts);
-    log.info("Handlers attached to sensors: {}", counts);
+    Map<String, Integer> configuredCounts = new LinkedHashMap<>();
+    configured.forEach(h -> configuredCounts.put(h.name(), counts.get(h.name())));
+    if (!configuredCounts.isEmpty() && !configuredCounts.equals(loggedCounts)) {
+      log.info("Handlers attached to sensors: {}", configuredCounts);
+      loggedCounts = configuredCounts;
+    }
 
     String server = connection.getTarget().endpointUrl();
     for (Route route : next.values()) {
-      if (previous.containsKey(route.sensor().nodeId())) {
+      Route before = previous.get(route.sensor().nodeId());
+      List<SensorHandler> fresh = route.handlers().stream()
+          .filter(h -> before == null || !before.handlers().contains(h))
+          .toList();
+      if (fresh.isEmpty()) {
         continue;
       }
       store.latest(route.sensor().nodeId()).ifPresent(reading -> {
         ForwardedReading forwarded =
             ForwardedReading.of(server, reading, route.sensor(), deviceOf.get(reading.nodeId()));
-        route.handlers().forEach(h -> h.offer(forwarded));
+        fresh.forEach(h -> h.offer(forwarded));
       });
     }
     refreshDevices();

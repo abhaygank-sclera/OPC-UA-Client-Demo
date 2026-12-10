@@ -19,13 +19,12 @@ opcua-demo/
 ├── pom.xml                  parent (Java 21, Spring Boot 3.5, Milo 1.1.8)
 ├── demo-server/             OPC UA simulator (plain Spring Boot app, no web)
 ├── opcua-client/            the client: connection, discovery, subscription, handlers, REST/SSE, UI
-├── data-app/                stores and shows the readings the client's handlers forward (H2, port 8090)
 ├── docs/AUTO-DISCOVERY.md   how added/removed nodes are picked up at runtime
 ├── docs/HOW-IT-WORKS.md     the runtime logic: connection, discovery, NodeId changes, devices, filtering
 ├── docs/DEVICE-DETECTION.md what the standards say about devices, and how the client detects them
 ├── docs/PROJECT-STRUCTURE.md what every folder and file is for
 ├── security/                runtime only, git-ignored: certificates, keystores, PKI folders
-├── data/                    runtime only, git-ignored: discovery cache, data app database (data/app)
+├── data/                    runtime only, git-ignored: discovery cache, remembered connection
 ├── Dockerfile, docker-compose.yml
 └── mvnw, mvnw.cmd           Maven wrapper
 ```
@@ -37,7 +36,7 @@ opcua-demo/
 Prerequisites: **JDK 21**. Maven is provided by the wrapper.
 
 ```bash
-./mvnw clean verify          # builds all three modules, runs unit + integration tests (~3 min)
+./mvnw clean verify          # builds both modules, runs unit + integration tests (~3 min)
                              # Windows: mvnw.cmd clean verify
 
 # terminal 1 - demo server on opc.tcp://0.0.0.0:4840/demo
@@ -45,9 +44,6 @@ java -jar demo-server/target/demo-server-1.0.0-SNAPSHOT-exec.jar
 
 # terminal 2 - client on http://localhost:8080 (None / anonymous)
 java -jar opcua-client/target/opcua-client-1.0.0-SNAPSHOT.jar --spring.profiles.active=local
-
-# optional, terminal 3 - data app on http://localhost:8090 (the client forwards to it with a handler, section 12)
-java -jar data-app/target/data-app-1.0.0-SNAPSHOT.jar
 ```
 
 Start both from the repository root: `./security` and `./data` are resolved against the working
@@ -114,16 +110,14 @@ configuration and server internals:
   its object's attributes on request, and its **values as round tiles**: icon, value with unit,
   name, quality, data type and age; the ring is blue for numbers, orange for true/false and grey
   for text or other values, yellow or red when the quality is uncertain or bad;
-* monitored values update live from the subscription; the others are read every 5 s while the
-  device is open (**Read now** reads at once); click a tile for all its attributes;
+* while a device is open, all its values stream live: the page has its own per-sensor handler for
+  the devices it shows, and values discovery did not choose are monitored on demand until it is
+  closed (section 12); only values the server will not let the client monitor are read every 5 s.
+  **Read now** reads at once; click a tile for all its attributes;
 * the filter also finds parts: their parents open on the way to them. The page follows the
   system's light or dark setting.
 
-**Data app: http://localhost:8090** (a separate application, section 12) stores and shows the readings
-the client forwards with a **handler**: sensors grouped by device, live, with a history chart per
-sensor.
-
-**Docker** (client on port 8080, server on 4840, data app on 8090):
+**Docker** (client on port 8080, server on 4840):
 
 ```bash
 docker compose up --build
@@ -131,8 +125,7 @@ CLIENT_PROFILE=secure docker compose up --build      # Basic256Sha256 + SignAndE
 ```
 
 `./security` and `./data` are mounted into the containers, so certificates and trust decisions
-survive restarts. The client container forwards every sensor to the data app (handler
-`data-app`, section 12), whose database is kept in `./data/app`. In secure mode the first start fails until the server certificate is trusted.
+survive restarts. In secure mode the first start fails until the server certificate is trusted.
 The web page asks you to trust it (**Certificate validation** prompt, or **Server → Certificates…**),
 and the running client connects at once (section 6). For a throw-away demo you can instead start
 with `OPCUA_TRUST_ALL_SERVER_CERTS=true`.
@@ -203,6 +196,7 @@ work:
 | `sse-broadcast` | writes to SSE clients (bounded queue; a slow browser never slows the data path) |
 | `opcua-handlers` | matches sensors to handlers after each sensor change, and their devices every 30 s (section 12) |
 | `handler-<name>` | one per forwarding handler: batches its buffer and POSTs it, retries with backoff |
+| `devices-live` | writes to the Devices pages' live streams (bounded queue; a slow page never slows the data path) |
 
 ### Connection sequence
 
@@ -750,6 +744,8 @@ All JSON. NodeIds in paths must be **URL-encoded**
 | GET | `/api/devices` | the **devices** (section 4): NodeId, name, path, type, number of `values`, `monitored` values and `properties`; `variablesOutsideDevices` counts the variables of no device; `typeTreeLoaded` is false while devices are still told apart by type names (server type definitions not read yet) |
 | GET | `/api/devices/{nodeId}` | one device: its object's attributes, its `properties` and data `values`, each with unit, range, access level, monitoring state and a value read fresh in one batched Read (`readError` and the last monitored values when the read fails, e.g. while disconnected); 404 for a node that is no device |
 | GET | `/api/devices/{nodeId}/values` | fresh values of all of a device's variables in one batched Read (maxAge 0), by NodeId; 503 when not connected |
+| GET | `/api/devices/live` | SSE for one Devices page (section 12): `hello` with the session id, then `reading` (only the watched devices' variables), `connection`, `sensors`, `keepalive`; 503 when 20 pages are open |
+| PUT | `/api/devices/live/{session}` | `{"devices": [nodeIds]}`: the devices this page shows. Their data variables stream to it; those discovery did not choose are monitored while it shows them. Returns `devices`, `unknownDevices`, `variables`, `monitoredOnDemand`, `notMonitored` (NodeId → reason); 404 for a closed session |
 | GET | `/api/nodes/{nodeId}` | **all attributes** of the node's NodeClass (one Read, maxAge 0), formatted (AccessLevel flags, ValueRank names, DataType name and id, DataTypeDefinition fields), plus the value, where discovery found it and its MonitoredItem state. Works for any node, discovered or not; 404 if the server does not know it. |
 | GET | `/api/nodes/{nodeId}/references` | forward **and** inverse references, with reference type, target NodeClass and TypeDefinition names |
 | GET | `/api/nodes/{nodeId}/value` | fresh Read of Value with DataType, StatusCode and both timestamps |
@@ -972,7 +968,9 @@ the demo server).
   * `SensorDetectorTest`: all rules, vendor subtypes, and the negatives Setpoint, PollRate and
     SiteName, with the fallback heuristic both on and off, and the include-all rule.
   * `BrowsePathPatternTest`: `exclude-paths` glob semantics (`*`, `**`, `?`, literals).
-  * `SensorRegistryTest`: added/removed/changed diff, and no event for an unchanged rescan.
+  * `SensorRegistryTest`: added/removed/changed diff, and no event for an unchanged rescan;
+    on-demand variables are monitored while an owner needs them, survive rescans, come first for
+    the item limit, and keep discovery's definition when discovery also chooses them.
   * `LiveValueFilterTest`: changing values kept and static ones dropped; generically typed
     numbers and number arrays judged by their value (static arrays compared by content); text,
     dates and matrices dropped; slow values and late values promoted by a later rescan; live
@@ -1026,16 +1024,11 @@ the demo server).
     a full buffer drops the oldest and the snapshot goes ahead of the queue; stop sends what is left.
   * `HandlerDispatcherTest` (handlers given as Spring beans): each reading reaches only the handlers
     its sensor matches, with its device; a sensor attached later gets its current value passed on;
+    a handler registered at runtime gets the current values, then readings until it is unregistered;
     without handlers nothing is routed.
   * `HandlerSettingsTest`: no handler by default; a handler binds with its defaults and its header
     names as written, header values masked in the log; a handler without paths or NodeIds, a
     non-http URL and two handlers of the same name are rejected.
-  * data-app `ReadingRepositoryTest` (H2 in memory): history and latest value per sensor, numbers,
-    booleans and text, a reading sent twice stored once, a late older reading kept out of the
-    latest value, the newest within a limit, very long values kept as their length only, and
-    retention by age and by row count.
-  * data-app `ApiControllerTest` (MockMvc): a batch stored and shown with its history and stats,
-    401 without or with a wrong API key, 413 for too many readings, 400 without a NodeId.
 * **Integration tests** (Failsafe, `*IT`). They start the demo server in-process on a free port
   with a short communication-error cycle (3 s of every 8 s). They set
   `include-all-variables=false`, so the detection rules and their negatives stay under test:
@@ -1068,6 +1061,9 @@ the demo server).
     file, nor in the API, nor in the log.
   * `HandlerIT`: a handler for `**/AHU1/**` pointed at a local HTTP receiver gets SupplyTemp with
     its device AHU1 and only AHU1's sensors, and `/api/handlers` shows them sent and none dropped.
+  * `DeviceLiveIT`: a Devices page stream watching AHU1 gets only AHU1's readings, including its
+    Setpoint, which discovery did not choose and which is monitored only while the page shows it;
+    it is released when the page stops showing AHU1 or closes, and two pages share it.
   * `SecureUsernameConnectionIT` (Basic256Sha256/SignAndEncrypt/username): the server certificate
     is rejected first and reported in `/api/connection` and `/api/certificates`; the test trusts
     it with `POST /api/certificates/trust`, and the client connects before the next scheduled
@@ -1077,26 +1073,31 @@ the demo server).
 
 ---
 
-## 12. Per-sensor handlers and the data app
+## 12. Per-sensor handlers
 
-A **handler** attaches your own logic to particular sensors. The handler this client brings,
-`forward`, sends the readings of its sensors to another application: batches of JSON, POSTed to a
-URL. The **data app** (module `data-app`, port 8090) is such an application: it stores what it
-receives and shows it live. Data flows one way: nothing is written back to the OPC UA server.
+A **handler** attaches your own logic to particular sensors: the client hands it every reading of
+the sensors it matches. Two kinds exist:
+
+* **`forward`** (configured in the settings): sends the readings of its sensors to another
+  application, as batches of JSON POSTed to a URL. Data flows one way: nothing is written back to
+  the OPC UA server.
+* **The Devices page's own handler**: every open Devices page gets one at runtime, for the devices
+  it shows, and receives their readings over its live stream (below).
 
 ```mermaid
 flowchart LR
   SUB["SensorSubscriptionService<br/>(opcua-data thread)"] -- SensorReadingEvent --> D["HandlerDispatcher<br/>sensor → handlers"]
-  D -- "offer (never blocks)" --> Q[("bounded queue<br/>per handler")]
+  D -- "offer (never blocks)" --> Q[("bounded queue<br/>per forward handler")]
   Q --> S["sender thread<br/>handler-&lt;name&gt;"]
-  S -- "POST /api/readings<br/>batches of JSON" --> APP["data-app :8090<br/>H2 database + live page"]
+  S -- "POST, batches of JSON" --> APP["another application"]
+  D -- "offer (never blocks)" --> P["Devices page handler<br/>(one per open page)"]
+  P -- "SSE /api/devices/live" --> PAGE["devices.html"]
 ```
 
-### Configuring a handler
+### Configuring a forward handler
 
 In `application.yml` (or `.env`; a change needs a client restart). No handler is configured by
-default; `docker-compose.yml` configures one, `data-app`, that forwards every sensor to the
-data-app container.
+default.
 
 ```yaml
 opcua:
@@ -1106,7 +1107,7 @@ opcua:
       paths: ["Objects/Boilers/Boiler #1/**"]   # browse-path globs (as exclude-paths): a whole device
       node-ids: []                         # and/or sensor NodeIds, exactly as /api/sensors shows them
       forward:
-        url: http://localhost:8090/api/readings
+        url: https://historian.example.com/api/readings
         headers: { "[X-Api-Key]": change-me }   # optional; the brackets keep the dashes in the name
         batch-size: 200                    # readings per request at most
         flush-interval-ms: 1000            # or what arrived within this time
@@ -1146,61 +1147,46 @@ is reachable and the buffer is not full:
 * after a failure, the first successful request is followed at once by the **latest reading of every
   matched sensor**, sent ahead of the buffer, so values that never change still reach an
   application that was restarted;
-* a sensor that is attached to a handler later (a new sensor, or after a rescan) has its current
-  value passed on at once;
+* a handler newly attached to a sensor (a new sensor, a rescan, or a handler registered at runtime)
+  gets the sensor's current value at once;
 * on shutdown the buffer is flushed for at most 2 s.
 
 **Status:** `GET /api/handlers` lists each handler with its target (without user info and query),
 header names (not values), matched sensors, `sent`, `batches`, `dropped`, `buffered`,
-`failedAttempts`, `failing`, last success, last failure and last error. Metrics:
-`opcua.handler.sent`, `opcua.handler.dropped`, `opcua.handler.buffered` (tag `handler`).
+`failedAttempts`, `failing`, last success, last failure and last error. Open Devices pages are
+listed too, as `devices-page-<session>`. Metrics: `opcua.handler.sent`, `opcua.handler.dropped`,
+`opcua.handler.buffered` (tag `handler`, configured handlers only).
 
 **Your own handler:** any Spring bean that implements `SensorHandler` (`name`, `matches`, `offer`,
-`status`, optional `start`/`stop`) is attached the same way. `offer` runs on the `opcua-data`
+`status`, optional `start`/`stop`) is attached the same way; code can also attach one at runtime
+with `HandlerDispatcher.register` and detach it with `unregister`. `offer` runs on the `opcua-data`
 thread and must never block: hand the reading to your own queue or thread.
 
-### The data app
+### The Devices page's live stream
 
-```bash
-java -jar data-app/target/data-app-1.0.0-SNAPSHOT.jar      # http://localhost:8090, database in ./data/app
-java -jar opcua-client/target/opcua-client-1.0.0-SNAPSHOT.jar --spring.profiles.active=local \
-  "--opcua.handlers[0].name=data-app" "--opcua.handlers[0].paths[0]=**" \
-  "--opcua.handlers[0].forward.url=http://localhost:8090/api/readings"
-```
+`devices.html` does not poll and does not take the stream of every reading (`/api/stream`). Each
+open page has a stream of its own:
 
-**http://localhost:8090** lists the sensors grouped by device, with value, unit, quality and age,
-updating live (values that change flash). The filter searches names, paths, devices and NodeIds.
-Click a sensor for its history: a line chart for numbers (a step line for true/false) over the
-last 15 min, 1 h, 6 h or 24 h, with a crosshair and the value under the pointer (arrow keys step
-through the readings), and the readings as a table; other values are listed only. The page follows
-the system's light or dark setting.
+1. `GET /api/devices/live` (SSE) opens a session: event `hello` with its id. The session is a
+   handler, registered with the dispatcher.
+2. Whenever devices are opened or closed, the page sends the ones it shows (open, and not inside
+   a closed parent): `PUT /api/devices/live/{session}` with `{"devices": [nodeIds]}`. The handler
+   then matches exactly those devices' data variables.
+3. Data variables that discovery did not choose (e.g. a setpoint, or all of them beyond
+   `max-monitored-items`) are **monitored on demand** while a page shows their device: they are
+   added to the subscription (rule `ON_DEMAND`, ahead of the discovered sensors for the
+   `max-monitored-items` limit) and removed when no page shows them any more. Several pages share
+   them. A value the server will not let the client monitor (e.g. `Bad_NotReadable`) is returned in
+   `notMonitored`; the page reads those every 5 s instead.
+4. Events: `reading` (the same JSON as one forwarded reading above, for the watched variables
+   only), `connection`, `sensors` (discovery changed something: the page reloads its devices) and
+   `keepalive` every 15 s.
+5. Closing the page ends the session at the next event it would get: its handler is detached and
+   its on-demand variables released. A server switch releases them too.
 
-Storage: an **H2** file database (`./data/app/readings.mv.db`), plain JDBC. Table `sensor` keeps
-each sensor's metadata, device and latest value; table `reading` the history. A reading sent twice
-is stored once; a reading older than a sensor's latest (a backlog sent after the snapshot) goes
-into the history but does not replace the latest value.
-
-| Setting (`dataapp.*`, env `DATAAPP_*`) | Default | |
-|---|---|---|
-| `database-url` | `jdbc:h2:file:./data/app/readings` | `jdbc:h2:mem:x` keeps nothing |
-| `api-key` | *(none)* | when set, `POST /api/readings` needs header `X-Api-Key` with this value, otherwise 401 |
-| `retention-hours` | 24 | older readings are deleted every 5 minutes |
-| `max-rows` | 5,000,000 | beyond this, the oldest readings are deleted too |
-| `max-batch` | 5000 | readings per request at most (413 otherwise) |
-| `max-history-value-chars` | 16384 | longer values (big arrays, structures) keep only their length in the history; the latest value is always kept in full |
-
-API of the data app:
-
-| Method | Path | |
-|---|---|---|
-| POST | `/api/readings` | a batch as above; returns `received`, `stored`, `duplicates`. 400 for a reading without `nodeId`, 401, 413 |
-| GET | `/api/sensors` | every sensor with its device, latest value, quality, timestamp and number of readings |
-| GET | `/api/history?server=&nodeId=&minutes=60&limit=2000` | the readings of one sensor in the last `minutes`, the newest `limit`, oldest first (`truncated` when there were more) |
-| GET | `/api/stats` | sensors, readings, oldest and newest, database size, retention, and per handler: batches, readings, last batch |
-| GET | `/api/stream` | SSE: `sensors` (the updated sensor rows after each stored batch) |
-
-The data app has no login (only the optional API key on ingest): on a shared network keep port
-8090 private or put a proxy in front.
+Properties (nameplate data) are read when a device is opened and with **Read now**; they are not
+monitored. While the stream is down, the page reads all values every 5 s. At most 20 pages and
+2000 variables per page.
 
 ---
 

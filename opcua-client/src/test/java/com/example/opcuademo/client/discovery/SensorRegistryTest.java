@@ -50,4 +50,48 @@ class SensorRegistryTest {
     assertThat(diff.isEmpty()).isTrue();
     assertThat(published).as("no subscription or UI work for a rescan that found nothing new").isEmpty();
   }
+
+  @Test
+  void onDemandVariablesAreMonitoredWhileSomeoneNeedsThemAndSurviveRescans() {
+    SensorDefinition a = sensor("A", "Objects/A");
+    SensorDefinition b = sensor("B", "Objects/B");
+    SensorDefinition c = sensor("C", "Objects/C");
+    registry.replaceAll(List.of(a), "startup");
+    published.clear();
+
+    SensorRegistry.Diff diff = registry.acquire("page-1", List.of(a, b));
+    registry.acquire("page-2", List.of(b, c));
+
+    assertThat(diff.added()).as("A is discovered already").containsExactly(b.nodeId());
+    assertThat(published).extracting(SensorsChangedEvent::getTrigger).containsOnly(SensorRegistry.ON_DEMAND_TRIGGER);
+    assertThat(registry.nodeIds()).containsExactlyInAnyOrder(a.nodeId(), b.nodeId(), c.nodeId());
+    assertThat(registry.discoveredSize()).isEqualTo(1);
+    assertThat(registry.prioritized()).as("on demand first: a user is looking at them")
+        .extracting(SensorDefinition::nodeId).containsExactly(b.nodeId(), c.nodeId(), a.nodeId());
+
+    registry.replaceAll(List.of(), "rescan");
+    assertThat(registry.nodeIds()).as("a rescan keeps what pages need, A included")
+        .containsExactlyInAnyOrder(a.nodeId(), b.nodeId(), c.nodeId());
+
+    registry.releaseAll("page-1");
+    assertThat(registry.nodeIds()).as("B is still needed by page 2").containsExactlyInAnyOrder(b.nodeId(), c.nodeId());
+    assertThat(registry.acquiredBy("page-2")).containsExactlyInAnyOrder(b.nodeId(), c.nodeId());
+
+    SensorRegistry.Diff released = registry.release("page-2", List.of(b.nodeId(), c.nodeId()));
+    assertThat(released.removed()).containsExactlyInAnyOrder(b.nodeId(), c.nodeId());
+    assertThat(registry.size()).isZero();
+  }
+
+  @Test
+  void aVariableDiscoveryChoosesKeepsItsOwnDefinition() {
+    SensorDefinition onDemand = sensor("A", "Objects/A").withDetectionReason("on demand");
+    registry.acquire("page", List.of(onDemand));
+    SensorDefinition discovered = sensor("A", "Objects/A");
+
+    registry.replaceAll(List.of(discovered), "rescan");
+    registry.releaseAll("page");
+
+    assertThat(registry.get(discovered.nodeId())).contains(discovered);
+    assertThat(registry.size()).as("still monitored: discovery chose it").isEqualTo(1);
+  }
 }

@@ -426,9 +426,10 @@ public class SensorSubscriptionService implements SmartLifecycle {
       log.debug("No subscription yet; {} sensors are monitored once it exists", registry.size());
       return;
     }
-    // The registry is ordered by browse path; beyond max-monitored-items nothing is monitored, so one
-    // very large server cannot exhaust the client or the server.
-    List<SensorDefinition> selected = registry.all();
+    // On-demand variables first (a user is looking at them), then the discovered ones by browse path;
+    // beyond max-monitored-items nothing is monitored, so one very large server cannot exhaust the
+    // client or the server.
+    List<SensorDefinition> selected = registry.prioritized();
     int max = config.maxMonitoredItems();
     Map<String, SensorDefinition> desired = new LinkedHashMap<>();
     selected.stream().limit(max).forEach(d -> desired.put(d.nodeId(), d));
@@ -444,7 +445,7 @@ public class SensorSubscriptionService implements SmartLifecycle {
       markBeyondLimit(beyondLimit, max);
       return;
     }
-    removeItems(s, toRemove, "no longer reported by discovery");
+    removeItems(s, toRemove, "no longer selected");
     removeItems(s, toRecreate.stream().map(SensorDefinition::nodeId).toList(), "to be re-created with a new filter");
     List<SensorDefinition> create = new ArrayList<>(toAdd);
     create.addAll(toRecreate);

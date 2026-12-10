@@ -9,5 +9,10 @@ public enum DetectionRule {
   /** Fallback heuristic: numeric/boolean, readable, name matches the configured pattern. */
   NAME_HEURISTIC,
   /** Any readable Variable ({@code opcua.discovery.include-all-variables=true}). */
-  ANY_VARIABLE
+  ANY_VARIABLE,
+  /**
+   * Not chosen by discovery: monitored only while a device it belongs to is open on the Devices page
+   * ({@code GET /api/devices/live}).
+   */
+  ON_DEMAND
 }
