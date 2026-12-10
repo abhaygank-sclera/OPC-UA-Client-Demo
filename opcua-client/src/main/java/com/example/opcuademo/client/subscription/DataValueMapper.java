@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import org.eclipse.milo.opcua.sdk.client.OpcUaClient;
 import org.eclipse.milo.opcua.sdk.core.types.DynamicEnumType;
 import org.eclipse.milo.opcua.sdk.core.types.DynamicStructType;
@@ -64,32 +64,71 @@ public final class DataValueMapper {
 
     /**
      * Decodes namespace 0 structures with the static codecs and server-specific ones with Milo's
-     * dynamic codecs, built from the DataTypeDefinitions the server exposes. The dynamic codecs are
-     * read from the server on first use, so this must not run on a Milo I/O thread. When the server
-     * does not offer them, building them is retried at most once a minute. Keep one decoder per
+     * dynamic codecs, built from the DataTypeDefinitions the server exposes.
+     *
+     * <p>Milo builds the dynamic codecs on first use, from the whole DataTypeTree, and blocks every
+     * caller until it is done: minutes on a slow server, which would stall the data thread and web
+     * requests. So they are built on a background thread and never waited for; until they are
+     * ready (or when the server does not offer them) such a structure is returned undecoded, and a
+     * later value is decoded. A failed build is retried at most once a minute. Keep one decoder per
      * client.
      */
     static Decoder forClient(OpcUaClient client) {
-      AtomicLong dynamicRetryAt = new AtomicLong(Long.MIN_VALUE);
+      DynamicCodecs dynamic = new DynamicCodecs(client);
       return xo -> {
         try {
           return xo.decode(client.getStaticEncodingContext());
         } catch (RuntimeException staticFailed) {
-          long now = System.nanoTime();
-          long retryAt = dynamicRetryAt.get();
-          if (retryAt != Long.MIN_VALUE && now - retryAt < 0) {
+          EncodingContext context = dynamic.ifReady();
+          if (context == null) {
             return null;
           }
           try {
-            return xo.decode(client.getDynamicEncodingContext());
-          } catch (UaException unavailable) {
-            dynamicRetryAt.set(now + TimeUnit.MINUTES.toNanos(1));
-            return null;
+            return xo.decode(context);
           } catch (RuntimeException unknownType) {
             return null; // not a type the server describes either
           }
         }
       };
+    }
+  }
+
+  /** Milo's dynamic EncodingContext of one client, built in the background. */
+  static final class DynamicCodecs {
+
+    private static final long RETRY_NANOS = TimeUnit.MINUTES.toNanos(1);
+
+    private final OpcUaClient client;
+    private CompletableFuture<EncodingContext> build; // guarded by this
+    private long startedAt;                           // guarded by this
+
+    DynamicCodecs(OpcUaClient client) {
+      this.client = client;
+    }
+
+    /** The context if it is built; otherwise null, and it is being built (again, after a minute). */
+    EncodingContext ifReady() {
+      CompletableFuture<EncodingContext> current = startIfNeeded();
+      return current.isDone() && !current.isCompletedExceptionally() ? current.join() : null;
+    }
+
+    private synchronized CompletableFuture<EncodingContext> startIfNeeded() {
+      long now = System.nanoTime();
+      if (build == null || (build.isCompletedExceptionally() && now - startedAt >= RETRY_NANOS)) {
+        CompletableFuture<EncodingContext> next = new CompletableFuture<>();
+        Thread thread = new Thread(() -> {
+          try {
+            next.complete(client.getDynamicEncodingContext());
+          } catch (UaException | RuntimeException e) {
+            next.completeExceptionally(e);
+          }
+        }, "opcua-dynamic-codecs");
+        thread.setDaemon(true);
+        thread.start();
+        build = next;
+        startedAt = now;
+      }
+      return build;
     }
   }
 

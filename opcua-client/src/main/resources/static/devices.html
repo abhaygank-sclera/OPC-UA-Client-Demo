@@ -8,21 +8,26 @@
 <style>
   :root {
     color-scheme: light;
-    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --page: #f9f9f9; --surface: #ffffff; --surface-2: #f2f2f2; --ink: #191919; --ink-2: #666666;
     --grid: #e7e7e7; --border: rgba(11, 11, 11, .10);
     --series: #257de0; --flash: rgba(37, 125, 224, .10);
     --hover: rgba(11, 11, 11, .045); --selected: rgba(37, 125, 224, .08);
     --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+    /* value tiles: ring colour by kind of value */
+    --k-number: #1f7fd6; --k-bool: #e8730f; --k-other: #8c8c8c;
+    --bezel: #dddddd; --tile-face: #ffffff; --tile-ink: #191919; --tile-ink-2: #6b6b6b;
     --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
-      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
-      --grid: #303030; --border: rgba(255, 255, 255, .10);
+      --page: #141414; --surface: #1e1e1e; --surface-2: #2e2e2e; --ink: #efefef; --ink-2: #a3a3a3;
+      --grid: #333333; --border: rgba(255, 255, 255, .10);
       --series: #338ced; --flash: rgba(51, 140, 237, .16);
       --hover: rgba(255, 255, 255, .05); --selected: rgba(51, 140, 237, .12);
+      --k-number: #2f9bf0; --k-bool: #f5862e; --k-other: #b4b4b4;
+      --bezel: #2b2b2b; --tile-face: #000000; --tile-ink: #f4f4f4; --tile-ink-2: #a9a9a9;
     }
   }
   * { box-sizing: border-box; }
@@ -40,7 +45,7 @@
   .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 7px; border: 1px solid var(--border);
     border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
   .stream { font-size: 12px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
-  main { max-width: 1280px; margin: 0 auto; padding: 18px 24px 32px; display: grid; gap: 12px; }
+  main { max-width: 1400px; margin: 0 auto; padding: 18px 24px 32px; display: grid; gap: 12px; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
   button, input { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface);
     border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
@@ -57,7 +62,7 @@
   .summary { font-size: 13px; color: var(--ink-2); }
   .summary b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-  /* device accordion */
+  /* device tree: a card per device; its parts are cards inside it */
   .device-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; border: 0; border-radius: 10px;
     background: transparent; text-align: left; }
   .device-head:hover { background: var(--hover); }
@@ -71,49 +76,81 @@
   .dev-counts b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
   .tag { display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px;
     font-weight: 500; color: var(--ink-2); white-space: nowrap; }
-  .tag.live { border-color: var(--good); color: var(--ink); }
   .tag.rule { border-style: dashed; cursor: help; }
-  .dev-parent { font-size: 12px; color: var(--ink-2); }
-  dl.kv dt.nameplate::after { content: " \00B7 nameplate"; font-size: 11px; color: var(--ink-2); }
-  ul.methods { margin: 0; padding-left: 18px; font-size: 13px; }
-  ul.methods li span { color: var(--ink-2); font-family: var(--mono); font-size: 12px; }
   .device-body { border-top: 1px solid var(--grid); padding: 14px 16px 16px; display: grid; gap: 16px; }
-  .device-body[hidden] { display: none; }
-  .panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-  @media (max-width: 900px) { .panels { grid-template-columns: minmax(0, 1fr); } }
+  .parts { padding: 0 16px 16px; display: grid; gap: 8px; }
+  .device-body:not([hidden]) + .parts { padding-top: 0; }
+  .device-head[aria-expanded="false"] ~ .parts { border-top: 1px solid var(--grid); padding-top: 12px; }
+  .parts-list { display: grid; gap: 10px; margin-left: 6px; padding-left: 16px; border-left: 2px solid var(--grid); }
   h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 8px; font-size: 13px; font-weight: 600; }
   h3 .sub { font-weight: 400; font-size: 12px; color: var(--ink-2); }
-  h3 button { margin-left: auto; font-size: 12px; padding: 2px 8px; }
+  .parts > h3 { margin: 0; }
 
-  /* key/value lists */
+  /* info bar: the device and its properties, label / value */
+  .infobar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; padding: 10px 14px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+  .infobar dl { flex: 1 1 600px; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 2px 28px; margin: 0; }
+  .info-item { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 10px; font-size: 12.5px; padding: 1px 0; }
+  .info-item dt { font-style: italic; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .info-item dt.nameplate::after { content: " \00B7 nameplate"; font-style: normal; font-size: 10.5px; }
+  .info-item dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .info-item dd.why { cursor: help; text-decoration: underline dotted var(--ink-2); text-underline-offset: 3px; }
+  .info-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; margin-left: auto; }
+  .online { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; }
+  details.attrs summary { cursor: pointer; font-size: 12.5px; color: var(--ink-2); width: max-content; }
+  details.attrs[open] summary { margin-bottom: 8px; }
   dl.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 13px; }
   dl.kv dt { color: var(--ink-2); }
   dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+  ul.methods { margin: 0; padding-left: 18px; font-size: 13px; }
+  ul.methods li span { color: var(--ink-2); font-family: var(--mono); font-size: 12px; }
 
-  /* live data table */
-  .table-wrap { overflow-x: auto; border: 1px solid var(--grid); border-radius: 8px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--grid); vertical-align: middle; }
-  th { font-size: 12px; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
-  tbody tr:last-child td { border-bottom: 0; }
-  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  td.time { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }
-  tr.var { cursor: pointer; }
-  tr.var:hover td { background: var(--hover); }
-  tr.var.selected td { background: var(--selected); }
-  tr.var.flash td.value-cell { animation: flash .9s ease-out; }
-  @keyframes flash { from { background: var(--flash); } to { background: transparent; } }
-  td.value-cell { font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .var-name { font-weight: 500; }
-  .var-type { display: block; font-size: 11px; color: var(--ink-2); }
-  tr.var-detail td { background: var(--hover); padding: 10px 16px 12px; }
+  /* value tiles */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 26px 14px;
+    justify-items: center; padding: 10px 0 4px; margin: 0; list-style: none; }
+  .tile { --ring: var(--k-other); position: relative; display: block; width: 176px; height: 176px; padding: 4px; border: 0;
+    border-radius: 50%; color: var(--tile-ink); cursor: pointer;
+    background: conic-gradient(from 200deg, var(--ring), color-mix(in srgb, var(--ring) 12%, transparent) 55%, var(--ring));
+    box-shadow: 0 0 0 7px var(--bezel), 0 8px 18px rgba(0, 0, 0, .28); transition: box-shadow .15s; }
+  .tile:hover { background: conic-gradient(from 200deg, var(--ring), color-mix(in srgb, var(--ring) 35%, transparent) 55%, var(--ring)); }
+  .tile[aria-expanded="true"] { box-shadow: 0 0 0 7px var(--bezel), 0 0 0 10px var(--ring), 0 8px 18px rgba(0, 0, 0, .28); }
+  .tile.kind-number { --ring: var(--k-number); }
+  .tile.kind-bool { --ring: var(--k-bool); }
+  .tile.q-uncertain { --ring: var(--warning); }
+  .tile.q-bad { --ring: var(--critical); }
+  .tile.flash { animation: glow 1s ease-out; }
+  @keyframes glow { from { box-shadow: 0 0 0 7px var(--bezel), 0 0 22px 9px color-mix(in srgb, var(--ring) 55%, transparent); } }
+  .tile-face { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    width: 100%; height: 100%; padding: 14px 20px; border-radius: 50%; background: var(--tile-face);
+    text-align: center; overflow: hidden; }
+  .tile-face > span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-icon { color: var(--ring); line-height: 0; margin-bottom: 1px; }
+  .t-icon svg { width: 28px; height: 28px; }
+  .t-value { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .t-unit { font-size: 11px; font-weight: 500; color: var(--tile-ink-2); margin-left: 3px; }
+  .t-group { font-size: 10.5px; color: var(--tile-ink-2); }
+  .t-name { font-size: 13px; font-weight: 600; }
+  .t-quality, .t-type { font-size: 11.5px; }
+  .t-quality svg { width: 11px; height: 11px; vertical-align: -1px; margin-right: 3px; }
+  .t-type { color: var(--tile-ink-2); }
+  .t-age { font-size: 10.5px; font-weight: 600; }
+  .t-age svg { width: 11px; height: 11px; vertical-align: -1.5px; margin-right: 3px; }
+  .t-quality.bad, .t-value.bad { color: var(--critical); }
+  .tile-detail { border: 1px solid var(--grid); border-radius: 8px; padding: 12px 14px; display: grid; gap: 10px; }
+  .tile-detail h3 { margin: 0; }
+  .panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .panels { grid-template-columns: minmax(0, 1fr); } }
+  h3 button { margin-left: auto; font-size: 12px; padding: 2px 8px; }
+
   .status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   .status svg { width: 14px; height: 14px; flex: none; }
   .status small { color: var(--ink-2); }
   .notice { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; }
   .notice svg { margin-top: 3px; flex: none; }
   .empty { padding: 18px 16px; color: var(--ink-2); font-size: 13px; }
-  footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 24px; font-size: 12px; color: var(--ink-2); }
+  footer { max-width: 1400px; margin: 0 auto; padding: 0 24px 24px; font-size: 12px; color: var(--ink-2); }
+  .legend { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid; }
 </style>
 </head>
 <body>
@@ -140,13 +177,24 @@
   <div id="devices" style="display:grid;gap:12px"><div class="card empty">Loading devices…</div></div>
 </main>
 <footer>
-  Devices are found by OPC UA markers first: a DI device type, a child of DeviceSet or Machines, a nameplate interface,
-  an Identification group, nameplate properties or a vendor type (<span class="mono">opcua.devices.rules</span>); the tag on
-  each device says which one, hover it for the details. Variables no device claims belong to the nearest Object above them
-  that is not a folder (<span class="tag rule">STRUCTURE</span>). Folders, alarms, state machines and excluded paths
-  (<span class="mono">opcua.devices.exclude-paths</span>) are never devices.
-  Values marked <span class="tag live">live</span> stream from the subscription; the others are read from the server every
-  <span id="poll-seconds">5</span> s while their device is open. Click a variable for all its attributes.
+  <p>
+    A device that is a part of another one (a boiler's controllers, a pipe's transmitter) is listed inside it: open a device
+    to see its properties, its own values and its parts. Devices are found by OPC UA markers first: a DI device type, a
+    child of DeviceSet or Machines, a nameplate interface, an Identification group, nameplate properties or a vendor type
+    (<span class="mono">opcua.devices.rules</span>); the tag on each device says which one, hover it for the details.
+    Variables no device claims belong to the nearest Object above them that is not a folder
+    (<span class="tag rule">STRUCTURE</span>). Folders, alarms, state machines and excluded paths are never devices.
+  </p>
+  <p>
+    Ring of a value:
+    <span class="legend"><i style="border-color:var(--k-number)"></i>number</span>
+    <span class="legend"><i style="border-color:var(--k-bool)"></i>true / false</span>
+    <span class="legend"><i style="border-color:var(--k-other)"></i>text or other</span>
+    <span class="legend"><i style="border-color:var(--warning)"></i>uncertain quality</span>
+    <span class="legend"><i style="border-color:var(--critical)"></i>bad quality</span>
+    Values marked <b>live</b> stream from the subscription; the others are read from the server every
+    <span id="poll-seconds">5</span> s while their device is open. Click a value for all its attributes.
+  </p>
 </footer>
 
 <script>
@@ -202,6 +250,11 @@ function fmtValue(v) {
   }
   return typeof v === 'object' ? JSON.stringify(v) : String(v);
 }
+function shortValue(v) {
+  if (Array.isArray(v)) return `[${v.length} values]`;
+  const s = fmtValue(v);
+  return s.length > 16 ? s.slice(0, 15) + '…' : s;
+}
 const pad = (n, w = 2) => String(n).padStart(w, '0');
 function fmtClock(iso) {
   const ms = parseTime(iso);
@@ -209,22 +262,29 @@ function fmtClock(iso) {
   const d = new Date(ms);
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
 }
-function fmtDuration(s) {
-  s = Math.max(0, s);
-  if (s < 60) return nf1.format(s) + ' s';
-  if (s < 3600) return `${Math.floor(s / 60)} min ${pad(Math.floor(s % 60))} s`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ${pad(Math.floor((s % 3600) / 60))} min`;
-  return `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h`;
-}
-function ageText(iso) {
+/** "4 s ago", "12 min ago", "3 h ago", "9 day(s) ago": short enough for a tile. */
+function shortAge(iso) {
   const ms = parseTime(iso);
-  return Number.isFinite(ms) ? fmtDuration((Date.now() - ms) / 1000) + ' ago' : '';
+  if (!Number.isFinite(ms)) return 'no time';
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return `${Math.floor(s)} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 30 * 86400) return `${Math.floor(s / 86400)} day(s) ago`;
+  return `${Math.floor(s / (30 * 86400))} month(s) ago`;
 }
 function fmtRange(r) {
   return r && (r.low !== null || r.high !== null) ? `${fmtValue(r.low)} … ${fmtValue(r.high)}` : null;
 }
 
-/* ---------- status icons: color is never alone, every icon comes with a label ---------- */
+/* ---------- icons: constant markup only, never data ---------- */
+function svg(markup, viewBox = '0 0 16 16', cls) {
+  const s = document.createElementNS(SVG_NS, 'svg');
+  s.setAttribute('viewBox', viewBox); s.setAttribute('aria-hidden', 'true');
+  if (cls) s.setAttribute('class', cls);
+  s.innerHTML = markup;
+  return s;
+}
 const ICONS = {
   good: '<circle cx="8" cy="8" r="7" fill="var(--good)"/><path d="M4.7 8.3l2.1 2.1 4.5-4.7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   warning: '<path d="M8 1.2l7 13.3H1z" fill="var(--warning)" stroke-linejoin="round"/><path d="M8 6v4" stroke="#0b0b0b" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="12.3" r="1" fill="#0b0b0b"/>',
@@ -233,12 +293,18 @@ const ICONS = {
   neutral: '<circle cx="8" cy="8" r="6" fill="none" stroke="var(--ink-2)" stroke-width="1.6"/>',
 };
 function statusIcon(kind) {
-  const s = document.createElementNS(SVG_NS, 'svg');
-  s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('width', 14); s.setAttribute('height', 14);
-  s.setAttribute('aria-hidden', 'true');
-  s.innerHTML = ICONS[kind] || ICONS.neutral;   // constant markup, never data
+  const s = svg(ICONS[kind] || ICONS.neutral);
+  s.setAttribute('width', 14); s.setAttribute('height', 14);
   return s;
 }
+const KIND_ICONS = {
+  number: '<path d="M3.5 17a8.5 8.5 0 1 1 17 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
+    + '<path d="M12 17l4.2-5.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1.8" fill="currentColor"/>',
+  boolOn: '<rect x="2.5" y="6.5" width="19" height="11" rx="5.5" fill="currentColor" fill-opacity=".25" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="12" r="3.2" fill="currentColor"/>',
+  boolOff: '<rect x="2.5" y="6.5" width="19" height="11" rx="5.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/>',
+  other: '<path d="M5 7h14M5 12h14M5 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+};
+const CLOCK = '<circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6V8l2.3 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
 function statusLabel(kind, text, detail) {
   return el('span', { class: 'status' }, statusIcon(kind), el('span', { text }), detail ? el('small', { text: detail }) : null);
 }
@@ -261,10 +327,8 @@ function connectionStatus(conn) {
   }
 }
 function chevron() {
-  const s = document.createElementNS(SVG_NS, 'svg');
-  s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('class', 'chevron'); s.setAttribute('aria-hidden', 'true');
-  s.innerHTML = '<path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
-  return s;
+  return svg('<path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    '0 0 16 16', 'chevron');
 }
 
 /* ---------- state ---------- */
@@ -272,21 +336,25 @@ const S = {
   conn: null,
   list: null,                  // DeviceList from /api/devices
   listError: null,
+  byId: new Map(),             // device nodeId -> DeviceSummary
+  kids: new Map(),             // device nodeId -> its parts (DeviceSummary[]), in path order
   cards: new Map(),            // device nodeId -> card
   streamOpen: false,
   snapshots: 0,
 };
 let cardSeq = 0;
+const isConnected = () => !!S.conn && S.conn.state === 'CONNECTED';
 
 /* ---------- header ---------- */
 function applyConnection(c) {
-  const wasConnected = S.conn && S.conn.state === 'CONNECTED';
+  const wasConnected = isConnected();
   S.conn = c;
   const st = connectionStatus(c);
   $('state-pill').replaceChildren(statusIcon(st.kind), el('span', { text: st.label }));
   $('header-endpoint').textContent = c ? (c.endpointUrl || c.configuredEndpointUrl || '') : '';
   document.title = `${st.label} · Devices`;
-  if (c && c.state === 'CONNECTED' && !wasConnected) {
+  for (const card of S.cards.values()) if (card.open) renderOnline(card);
+  if (isConnected() && !wasConnected) {
     loadList();
     for (const card of S.cards.values()) if (card.open) loadDetails(card);
   }
@@ -300,7 +368,7 @@ function renderStream() {
     : [statusIcon('warning'), el('span', { text: 'Live stream reconnecting…' })]));
 }
 
-/* ---------- device list ---------- */
+/* ---------- device tree ---------- */
 async function loadList() {
   if (S.listLoading) return; // a slow server must not pile up requests
   S.listLoading = true;
@@ -314,7 +382,7 @@ async function loadList() {
   if (S.list && S.list.typeTreeLoaded === false) S.listRetry = setTimeout(loadList, TYPES_RETRY_MS);
 }
 
-function matches(card, q) {
+function matchesSelf(card, q) {
   if (!q) return true;
   const d = card.d;
   if ([d.displayName, d.name, d.path, d.typeDefinition, d.detectedBy].some(t => t && t.toLowerCase().includes(q))) return true;
@@ -322,37 +390,88 @@ function matches(card, q) {
   return !!det && [...det.values, ...det.properties, ...(det.methods || [])].some(v => v.name.toLowerCase().includes(q));
 }
 
+/** Puts these cards into the container, in this order, without touching it when nothing changed (keeps the focus). */
+function place(container, devices) {
+  const sections = devices.map(d => S.cards.get(d.nodeId).section);
+  const same = sections.length === container.children.length && sections.every((s, i) => container.children[i] === s);
+  if (!same) container.replaceChildren(...sections);
+}
+
 function renderList() {
   const box = $('devices');
   if (!S.list) {
     box.replaceChildren(el('div', { class: 'card empty', text: S.listError ? 'Could not load devices: ' + S.listError : 'Loading devices…' }));
-    renderSummary([]);
+    renderSummary(0, 0);
     return;
   }
-  const ids = new Set(S.list.devices.map(d => d.nodeId));
-  for (const [id, card] of S.cards) if (!ids.has(id)) { stopPolling(card); S.cards.delete(id); }
+  const devices = S.list.devices;
+  S.byId = new Map(devices.map(d => [d.nodeId, d]));
+  S.kids = new Map();
+  const roots = [];
+  for (const d of devices) {
+    const parent = d.parentDevice && d.parentDevice !== d.nodeId && S.byId.has(d.parentDevice) ? d.parentDevice : null;
+    if (parent) {
+      if (!S.kids.has(parent)) S.kids.set(parent, []);
+      S.kids.get(parent).push(d);
+    } else {
+      roots.push(d);
+    }
+  }
+  for (const [id, card] of S.cards) if (!S.byId.has(id)) { stopPolling(card); S.cards.delete(id); }
+  devices.forEach(cardFor);
+
+  // A device is shown when it matches the filter, sits inside one that does, or contains one that does;
+  // in the last case its parts open by themselves so the match can be seen.
   const q = $('filter').value.trim().toLowerCase();
-  const shown = S.list.devices.map(cardFor).filter(c => matches(c, q));
-  if (shown.length) {
-    const sections = shown.map(c => c.section);
-    const same = sections.length === box.children.length && sections.every((s, i) => box.children[i] === s);
-    if (!same) box.replaceChildren(...sections); // re-inserting unchanged cards would drop the focus inside them
+  const visible = new Map();
+  const viaParts = new Map();
+  const visit = (d, inherited, path) => {
+    if (path.has(d.nodeId)) return false;
+    path.add(d.nodeId);
+    const self = inherited || matchesSelf(S.cards.get(d.nodeId), q);
+    let anyPart = false;
+    for (const k of S.kids.get(d.nodeId) || []) if (visit(k, self, path)) anyPart = true;
+    path.delete(d.nodeId);
+    visible.set(d.nodeId, self || anyPart);
+    viaParts.set(d.nodeId, !self && anyPart);
+    return self || anyPart;
+  };
+  roots.forEach(d => visit(d, false, new Set()));
+
+  const shownRoots = roots.filter(d => visible.get(d.nodeId));
+  if (shownRoots.length) {
+    place(box, shownRoots);
   } else {
     box.replaceChildren(el('div', { class: 'card empty' }, q
       ? 'No device matches the filter.'
       : 'No devices found yet. Devices appear after the client has connected and discovery has run.'));
   }
-  renderSummary(shown);
+  for (const d of devices) {
+    const c = S.cards.get(d.nodeId);
+    const parts = (S.kids.get(d.nodeId) || []).filter(k => visible.get(k.nodeId));
+    place(c.partsList, parts);
+    c.partsCount = parts.length;
+    c.autoParts = !!q && !!viaParts.get(d.nodeId);
+    c.partsTitle.replaceChildren('Parts', el('span', { class: 'sub', text: parts.length === 1 ? '1 device' : `${parts.length} devices` }));
+    showParts(c);
+  }
+  renderSummary([...visible.values()].filter(Boolean).length, shownRoots.length);
 }
 
-function renderSummary(shown) {
+function showParts(c) {
+  c.parts.hidden = !(c.partsCount && (c.open || c.autoParts));
+}
+
+function renderSummary(shown, roots) {
   const s = $('summary');
   if (!S.list) { s.textContent = ''; return; }
-  const sum = (k) => shown.reduce((n, c) => n + c.d[k], 0);
+  const all = S.list.devices;
+  const sum = (k) => all.reduce((n, d) => n + d[k], 0);
   const parts = [
-    el('b', { text: shown.length }), shown.length === 1 ? ' device' : ' devices',
-    shown.length !== S.list.total ? ` of ${S.list.total}` : '',
-    ' · ', el('b', { text: sum('values') }), ' data variables (', el('b', { text: sum('monitored') }), ' live) · ',
+    el('b', { text: shown }), shown === 1 ? ' device' : ' devices',
+    shown !== S.list.total ? ` of ${S.list.total}` : '',
+    ' (', el('b', { text: roots }), ' top level) · ',
+    el('b', { text: sum('values') }), ' data variables (', el('b', { text: sum('monitored') }), ' live) · ',
     el('b', { text: sum('properties') }), ' properties',
   ];
   if (S.list.variablesOutsideDevices) {
@@ -374,8 +493,12 @@ function cardFor(d) {
     const bodyId = 'device-' + (++cardSeq);
     const header = el('button', { class: 'device-head', type: 'button', 'aria-expanded': 'false', 'aria-controls': bodyId });
     const body = el('div', { class: 'device-body', id: bodyId, hidden: true });
-    c = { d, section: el('section', { class: 'card device' }, header, body), header, body,
-      open: false, details: null, error: null, loading: false, rows: new Map(), timer: null, polling: false };
+    const partsTitle = el('h3');
+    const partsList = el('div', { class: 'parts-list' });
+    const parts = el('div', { class: 'parts', hidden: true }, partsTitle, partsList);
+    c = { d, section: el('section', { class: 'card device' }, header, body, parts), header, body, parts, partsTitle, partsList,
+      partsCount: 0, autoParts: false, open: false, details: null, error: null, readError: null, loading: false,
+      rows: new Map(), timer: null, polling: false, selected: null };
     header.addEventListener('click', () => toggle(c));
     S.cards.set(d.nodeId, c);
   } else if (c.open && (c.d.values !== d.values || c.d.properties !== d.properties)) {
@@ -390,19 +513,22 @@ function cardFor(d) {
 function renderHead(c) {
   const d = c.d;
   const count = (n, one, many) => el('span', {}, el('b', { text: n }), ' ' + (n === 1 ? one : many));
-  const parent = d.parentDevice && S.list ? S.list.devices.find(p => p.nodeId === d.parentDevice) : null;
+  const parent = d.parentDevice ? S.byId.get(d.parentDevice) : null;
+  // Inside its parent, the path below the parent is enough; the full path is in the tooltip.
+  const path = parent && d.path && parent.path && d.path.startsWith(parent.path + '/') ? d.path.slice(parent.path.length + 1) : d.path;
+  const partCount = (S.kids.get(d.nodeId) || []).length;
   c.header.replaceChildren(...[
     chevron(),
     el('span', { class: 'dev-title' },
       el('span', { class: 'dev-name', text: d.displayName || d.name }),
-      el('span', { class: 'dev-path', text: d.path }),
-      parent ? el('span', { class: 'dev-parent', text: 'part of ' + (parent.displayName || parent.name) }) : null),
+      el('span', { class: 'dev-path', text: path, title: d.path })),
     d.typeDefinition ? el('span', { class: 'tag', text: d.typeDefinition }) : null,
     d.detectedBy ? el('span', { class: 'tag rule', text: 'found by ' + d.detectedBy, title: d.detectedReason || '' }) : null,
     el('span', { class: 'spacer' }),
     el('span', { class: 'dev-counts' },
       count(d.values, 'value', 'values'), count(d.monitored, 'live', 'live'),
       count(d.properties, 'property', 'properties'),
+      partCount ? count(partCount, 'part', 'parts') : null,
       d.methods ? count(d.methods, 'method', 'methods') : null)].filter(Boolean));
 }
 
@@ -410,6 +536,7 @@ function toggle(c, open = !c.open) {
   c.open = open;
   c.header.setAttribute('aria-expanded', String(open));
   c.body.hidden = !open;
+  showParts(c);
   if (open) {
     if (!c.details) loadDetails(c); else renderBody(c);
     startPolling(c);
@@ -428,7 +555,7 @@ async function loadDetails(c) {
   if ($('filter').value.trim()) renderList(); // variable names are now known to the filter
 }
 
-/* ---------- device body: attributes, properties, live data ---------- */
+/* ---------- device body: info bar, value tiles, methods ---------- */
 function renderBody(c) {
   const det = c.details;
   if (!det) {
@@ -438,26 +565,69 @@ function renderBody(c) {
     return;
   }
   c.rows = new Map();
+  c.selected = null;
   c.notice = el('div', { class: 'notice', hidden: true });
+  c.onlineEl = el('span', { class: 'online' });
+  c.detailBox = el('div');
   renderNotice(c, det.readError);
+  const partCount = (S.kids.get(c.d.nodeId) || []).length;
   c.body.replaceChildren(...[
     c.notice,
-    el('div', { class: 'panels' },
-      el('div', {}, el('h3', {}, 'Attributes', el('span', { class: 'sub', text: 'of the device object' })), attributesList(det.attributes)),
-      el('div', {}, el('h3', {}, 'Properties', el('span', { class: 'sub', text: det.properties.length ? 'nameplate and configuration' : '' })),
-        propertiesList(c, det.properties))),
-    el('div', {},
-      el('h3', {}, 'Live data',
-        el('span', { class: 'sub', text: `${det.values.length} variables` }),
-        readButton(c)),
-      valuesTable(c, det.values)),
+    infoBar(c, det),
+    det.attributes && det.attributes.length ? el('details', { class: 'attrs' },
+      el('summary', { text: 'All attributes of the device object' }), attributesList(det.attributes)) : null,
+    det.values.length
+      ? el('div', {},
+          el('h3', {}, 'Values', el('span', { class: 'sub', text:
+            `${det.values.length} data ${det.values.length === 1 ? 'variable' : 'variables'} · ${det.values.filter(v => v.monitoring === 'MONITORED').length} live` })),
+          tiles(c, det.values),
+          c.detailBox)
+      : el('div', { class: 'muted', text: partCount
+          ? 'No data variables of its own: its values are in its parts below.'
+          : 'No data variables of its own.' }),
     det.methods && det.methods.length ? el('div', {},
       el('h3', {}, 'Methods', el('span', { class: 'sub', text: 'listed, not called' })),
       el('ul', { class: 'methods' }, det.methods.map(m =>
         el('li', { title: m.nodeId }, m.name, ' ', el('span', { text: m.nodeId }))))) : null].filter(Boolean));
 }
 
+function infoBar(c, det) {
+  const d = det.device || c.d;
+  const attr = (name) => (det.attributes || []).find(a => a.name === name);
+  const description = attr('Description');
+  const item = (label, value, opts = {}) =>
+    el('div', { class: 'info-item' }, el('dt', { text: label, title: opts.title || label, class: opts.cls }), value instanceof Node ? value : el('dd', { text: value }));
+  const items = [
+    item('Device name', d.displayName || d.name),
+    item('Type', d.typeDefinition || '—'),
+    item('Found by', el('dd', { title: d.detectedReason || '', class: d.detectedReason ? 'why' : null, text: d.detectedBy || '—' })),
+    item('Path', el('dd', { class: 'mono', text: d.path })),
+    description && description.text ? item('Description', description.text) : null,
+  ];
+  for (const p of det.properties) {
+    const dd = el('dd');
+    c.rows.set(p.nodeId, { v: p, dv: null, property: true, dd });
+    items.push(item(p.name, dd, { title: p.nodeId, cls: p.identification ? 'nameplate' : null }));
+    applyValue(c, p.nodeId, p.value, false);
+  }
+  renderOnline(c);
+  return el('div', { class: 'infobar' },
+    el('dl', {}, items.filter(Boolean)),
+    el('div', { class: 'info-side' }, c.onlineEl, readButton(c)));
+}
+
+/** Online: connected and the device's values could be read; offline otherwise. */
+function renderOnline(c) {
+  if (!c.onlineEl) return;
+  const [kind, text] = !isConnected() ? ['critical', 'Offline']
+    : c.readError ? ['warning', 'Not readable'] : ['good', 'Online'];
+  c.onlineEl.replaceChildren(statusIcon(kind), el('span', { text }));
+  c.onlineEl.title = c.readError || '';
+}
+
 function renderNotice(c, message) {
+  c.readError = message || null;
+  renderOnline(c);
   if (!c.notice) return;
   c.notice.hidden = !message;
   c.notice.replaceChildren(...(message
@@ -470,7 +640,7 @@ function readButton(c) {
   b.addEventListener('click', async (e) => {
     e.stopPropagation();
     b.disabled = true;
-    await poll(c);
+    await poll(c, true);
     b.disabled = false;
   });
   return b;
@@ -486,52 +656,56 @@ function attributesList(attributes) {
   ]));
 }
 
-function propertiesList(c, properties) {
-  if (!properties.length) return el('div', { class: 'muted', text: 'None.' });
-  return el('dl', { class: 'kv' }, properties.flatMap(p => {
-    const dd = el('dd');
-    c.rows.set(p.nodeId, { v: p, dv: null, property: true, dd });
-    applyValue(c, p.nodeId, p.value, false);
-    return [el('dt', { text: p.name, title: p.nodeId, class: p.identification ? 'nameplate' : null }), dd];
-  }));
+/* ---------- value tiles ---------- */
+const NUMERIC_TYPES = new Set(['SByte', 'Byte', 'Int16', 'UInt16', 'Int32', 'UInt32', 'Int64', 'UInt64', 'Float', 'Double',
+  'Duration', 'Number', 'Integer', 'UInteger', 'Counter', 'IntegerId']);
+function kindOf(v, value) {
+  if (typeof value === 'number') return 'number';
+  if (typeof value === 'boolean') return 'bool';
+  if (value === null || value === undefined) {
+    if (NUMERIC_TYPES.has(v.dataType)) return 'number';
+    if (v.dataType === 'Boolean') return 'bool';
+  }
+  return 'other';
 }
 
-function valuesTable(c, values) {
-  if (!values.length) return el('div', { class: 'muted', text: 'No data variables of its own.' });
-  const tbody = el('tbody');
+function tiles(c, values) {
+  const list = el('ul', { class: 'tiles', 'aria-label': 'Values' });
   for (const v of values) {
     const live = v.monitoring === 'MONITORED';
-    const valueCell = el('td', { class: 'value-cell num' });
-    const qualityCell = el('td');
-    const timeCell = el('td', { class: 'time' });
-    const tr = el('tr', { class: 'var', tabindex: '0', 'aria-expanded': 'false' },
-      el('td', {},
-        el('span', { class: 'var-name', text: v.name }), ' ',
-        live ? el('span', { class: 'tag live', text: 'live' }) : el('span', { class: 'tag', text: 'read every ' + POLL_MS / 1000 + ' s' }),
-        el('span', { class: 'var-type', text: [v.dataType, v.typeDefinition].filter(Boolean).join(' · ') })),
-      valueCell,
-      el('td', { text: v.unit || '' }),
-      qualityCell,
-      timeCell);
-    const row = { v, dv: null, live, tr, valueCell, qualityCell, timeCell, detail: null };
+    const slash = v.name.lastIndexOf('/');
+    const group = slash > 0 ? v.name.slice(0, slash) : '';
+    const name = v.displayName || v.name.slice(slash + 1);
+    const iconEl = el('span', { class: 't-icon' });
+    const valueEl = el('span', { class: 't-value' });
+    const qualityEl = el('span', { class: 't-quality' });
+    const ageEl = el('span', { class: 't-age' });
+    const tile = el('button', { class: 'tile', type: 'button', 'aria-expanded': 'false', title: v.path },
+      el('span', { class: 'tile-face' },
+        iconEl,
+        valueEl,
+        el('span', { class: 't-group', text: group || ' ' }),
+        el('span', { class: 't-name', text: name }),
+        qualityEl,
+        el('span', { class: 't-type', text: [v.dataType, live ? 'live' : 'read ' + POLL_MS / 1000 + ' s'].filter(Boolean).join(' · ') }),
+        ageEl));
+    const row = { v, dv: null, live, name, tile, iconEl, valueEl, qualityEl, ageEl, kind: null, icon: null };
     c.rows.set(v.nodeId, row);
-    const open = () => toggleVariable(row);
-    tr.addEventListener('click', open);
-    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-    tbody.append(tr);
+    tile.addEventListener('click', () => toggleTile(c, row));
+    list.append(el('li', {}, tile));
     applyValue(c, v.nodeId, v.value, false);
   }
-  return el('div', { class: 'table-wrap' }, el('table', {},
-    el('thead', {}, el('tr', {},
-      el('th', { text: 'Variable' }), el('th', { class: 'num', text: 'Value' }), el('th', { text: 'Unit' }),
-      el('th', { text: 'Quality' }), el('th', { text: 'Source time' }))),
-    tbody));
+  return list;
 }
 
-/** Shows a new value of a variable or property; flashes the cell when a streamed value changed. */
+/** Shows a new value of a variable or property; a tile glows when a streamed value changed. */
 function applyValue(c, nodeId, dv, flash) {
   const row = c.rows.get(nodeId);
-  if (!row || !dv) return;
+  if (!row) return;
+  if (!dv) {
+    if (!row.property && !row.dv) paintTile(row, null);
+    return;
+  }
   const before = row.dv;
   if (before && parseTime(dv.sourceTimestamp) < parseTime(before.sourceTimestamp)) return; // older than shown
   row.dv = dv;
@@ -542,40 +716,69 @@ function applyValue(c, nodeId, dv, flash) {
     if (bad) row.dd.append(' ', qualityLabel(dv));
     return;
   }
-  row.valueCell.textContent = fmtValue(dv.value);
-  row.qualityCell.replaceChildren(qualityLabel(dv));
-  const age = el('span', { class: 'muted', 'data-age': dv.sourceTimestamp || dv.serverTimestamp || '' });
-  age.textContent = ageText(age.dataset.age);
-  row.timeCell.replaceChildren(fmtClock(dv.sourceTimestamp || dv.serverTimestamp), ' ', age);
+  paintTile(row, dv);
   if (flash && changed) {
-    row.tr.classList.remove('flash');
-    void row.tr.offsetWidth; // restart the animation
-    row.tr.classList.add('flash');
+    row.tile.classList.remove('flash');
+    void row.tile.offsetWidth; // restart the animation
+    row.tile.classList.add('flash');
   }
 }
 
-/* ---------- variable attributes ---------- */
-async function toggleVariable(row) {
-  if (row.detail) {
-    row.detail.remove(); row.detail = null;
-    row.tr.classList.remove('selected'); row.tr.setAttribute('aria-expanded', 'false');
+function paintTile(row, dv) {
+  const value = dv ? dv.value : undefined;
+  const kind = kindOf(row.v, value);
+  const icon = kind === 'bool' ? (value === true ? 'boolOn' : 'boolOff') : kind;
+  const quality = dv ? dv.quality : null;
+  row.tile.classList.toggle('kind-number', kind === 'number');
+  row.tile.classList.toggle('kind-bool', kind === 'bool');
+  row.tile.classList.toggle('q-uncertain', quality === 'UNCERTAIN');
+  row.tile.classList.toggle('q-bad', quality === 'BAD');
+  if (row.icon !== icon) {
+    row.icon = icon;
+    row.iconEl.replaceChildren(svg(KIND_ICONS[icon], '0 0 24 24'));
+  }
+  row.valueEl.replaceChildren(dv ? shortValue(value) : '—');
+  if (row.v.unit) row.valueEl.append(el('span', { class: 't-unit', text: row.v.unit }));
+  row.valueEl.classList.toggle('bad', quality === 'BAD');
+  const [qKind, qLabel] = QUALITY[quality] || ['neutral', 'No value'];
+  const statusName = dv && dv.statusCode && dv.statusCode.name;
+  const qText = quality && quality !== 'GOOD' && statusName ? statusName : qLabel;
+  row.qualityEl.replaceChildren(statusIcon(qKind), qText);
+  row.qualityEl.classList.toggle('bad', quality === 'BAD');
+  const at = dv ? (dv.sourceTimestamp || dv.serverTimestamp || '') : '';
+  const age = el('span', { 'data-age-short': at, text: at ? shortAge(at) : 'no value yet' });
+  row.ageEl.replaceChildren(svg(CLOCK), age);
+  row.ageEl.title = at ? 'Source time ' + fmtClock(at) : '';
+  row.tile.setAttribute('aria-label', `${row.name}: ${dv ? fmtValue(value) : 'no value'}${row.v.unit ? ' ' + row.v.unit : ''}, ${qText}`);
+  row.tile.title = `${row.v.path}\n${dv ? fmtValue(value) : '—'}`;
+}
+
+/* ---------- attributes of a value, below the tiles ---------- */
+async function toggleTile(c, row) {
+  if (c.selected) c.selected.tile.setAttribute('aria-expanded', 'false');
+  if (c.selected === row) {
+    c.selected = null;
+    c.detailBox.replaceChildren();
     return;
   }
+  c.selected = row;
+  row.tile.setAttribute('aria-expanded', 'true');
   const v = row.v;
-  const cell = el('td', { colspan: 5 });
-  row.detail = el('tr', { class: 'var-detail' }, cell);
-  row.tr.after(row.detail);
-  row.tr.classList.add('selected'); row.tr.setAttribute('aria-expanded', 'true');
+  const close = el('button', { type: 'button', text: 'Close' });
+  close.addEventListener('click', () => toggleTile(c, row));
   const known = el('dl', { class: 'kv' }, [
-    ['Path', v.path], ['Monitoring', v.monitoring], ['Unit', v.unit], ['Range', fmtRange(v.euRange)],
-    ['Reference', v.referenceType], ['Type', v.typeDefinition],
+    ['Path', v.path], ['Value', row.dv ? fmtValue(row.dv.value) : null], ['Source time', row.dv ? fmtClock(row.dv.sourceTimestamp) : null],
+    ['Monitoring', v.monitoring], ['Unit', v.unit], ['Range', fmtRange(v.euRange)], ['Data type', v.dataType],
+    ['Reference', v.referenceType], ['Type', v.typeDefinition], ['Access', (v.accessLevel || []).join(', ')],
   ].filter(([, value]) => value).flatMap(([k, value]) => [el('dt', { text: k }), el('dd', { text: value })]));
   const all = el('div', { class: 'muted', text: 'Loading attributes…' });
-  cell.append(el('div', { class: 'panels' }, el('div', {}, el('h3', { text: 'In this client' }), known),
-    el('div', {}, el('h3', { text: 'Attributes' }), all)));
+  c.detailBox.replaceChildren(el('div', { class: 'tile-detail' },
+    el('h3', {}, row.name, el('span', { class: 'sub', text: v.nodeId }), close),
+    el('div', { class: 'panels' }, el('div', {}, el('h3', { text: 'In this client' }), known),
+      el('div', {}, el('h3', { text: 'Attributes' }), all))));
   try {
     const details = await api('/api/nodes/' + encodeURIComponent(v.nodeId));
-    all.replaceWith(attributesList(details.attributes.filter(a => a.name !== 'Value')));
+    if (c.selected === row) all.replaceWith(attributesList(details.attributes.filter(a => a.name !== 'Value')));
   } catch (e) {
     all.textContent = 'Could not read the attributes: ' + e.message;
   }
@@ -590,8 +793,9 @@ function stopPolling(c) {
   if (c.timer) clearInterval(c.timer);
   c.timer = null;
 }
-async function poll(c) {
-  if (!c.details || c.polling) return;
+async function poll(c, force = false) {
+  // A device inside a closed parent stays open but is not shown: no reads until it is.
+  if (!c.details || c.polling || (!force && c.section.offsetParent === null)) return;
   c.polling = true;
   try {
     const res = await api(devicePath(c.d.nodeId) + '/values');
@@ -639,7 +843,7 @@ loadConnection();
 loadList();
 setInterval(loadList, LIST_MS);
 setInterval(() => {
-  document.querySelectorAll('[data-age]').forEach(n => { if (n.dataset.age) n.textContent = ageText(n.dataset.age); });
+  document.querySelectorAll('[data-age-short]').forEach(n => { if (n.dataset.ageShort) n.textContent = shortAge(n.dataset.ageShort); });
 }, 1000);
 </script>
 </body>

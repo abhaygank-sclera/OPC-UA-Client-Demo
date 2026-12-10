@@ -303,6 +303,11 @@ without a limit:
   built-in DataTypes plus a few standard subtypes such as Duration (DataTypeTree). The log says
   which trees were missing, and the next run (a rescan) uses them once they are read.
 
+Structures of the server's own DataTypes are decoded with Milo's dynamic codecs, which Milo builds
+from the whole DataTypeTree and makes every caller wait for. `DataValueMapper.DynamicCodecs` builds
+them on a background thread and nobody waits: until they are ready, such a value is passed on
+undecoded (encoding id and raw body), and a later value is decoded.
+
 A failed read is retried after 30 s; a new session starts over. Separately, `OpcUaConnectionManager` drops Milo's own cached trees after a
 server restart or a NamespaceArray change (4.2).
 
@@ -617,7 +622,15 @@ flowchart TD
 * `GET /api/devices/{nodeId}/values`: the fresh values only. The page calls it every 5 s while a
   device is open; values that are also monitored stream live through SSE (5.6) in between.
 
-### 6.6 What the Devices page leaves out
+### 6.6 What the Devices page shows, and what it leaves out
+
+The page lists only top-level devices; a device whose `parentDevice` is set is shown inside that
+device, under **Parts**, at every level (Boiler #1 → Pipe1001 → FTX001). Opening a device shows an
+info bar with its name, type, rule, path and properties, then its own values as round tiles (ring
+colour by kind and quality), then its parts. A device without variables of its own (an assembly)
+shows only its parts. The filter matches a device, its path, type or variable names; a part that
+matches is shown inside its parents, which open on the way.
+
 
 | Left out | Why | Where it still is |
 |---|---|---|

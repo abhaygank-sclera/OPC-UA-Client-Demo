@@ -100,13 +100,20 @@ configuration and server internals:
 
 * every device the client found (by OPC UA device markers such as DI's DeviceSet, nameplate data
   or a vendor type, otherwise the nearest Object above its variables that is not a folder;
-  section 4), with its path, type, the rule that found it ("found by", hover for why), the device
-  it is part of, and how many values and properties it has;
-* click a device to open it: the device object's **attributes**, its **properties** (e.g. the
-  nameplate: Manufacturer, Model, SerialNumber) and a **live data** table of its variables with
-  value, unit, quality and source time;
+  section 4), with its path, type, the rule that found it ("found by", hover for why) and how many
+  values, properties and parts it has;
+* as a **tree**: only the top-level devices are listed; a device made of other devices (a boiler
+  with its controllers, pipes and drum) shows them as **Parts** when it is opened, and each part
+  opens the same way, down to the transmitters;
+* an opened device shows an **info bar** (name, type, "found by", path and its **properties**, e.g.
+  the nameplate: Manufacturer, Model, SerialNumber; Online/Offline and **Read now** on the right),
+  its object's attributes on request, and its **values as round tiles**: icon, value with unit,
+  name, quality, data type and age; the ring is blue for numbers, orange for true/false and grey
+  for text or other values, yellow or red when the quality is uncertain or bad;
 * monitored values update live from the subscription; the others are read every 5 s while the
-  device is open (**Read now** reads at once); click a variable for all its attributes.
+  device is open (**Read now** reads at once); click a tile for all its attributes;
+* the filter also finds parts: their parents open on the way to them. The page follows the
+  system's light or dark setting.
 
 **Docker** (client on port 8080, server on 4840):
 
@@ -434,6 +441,9 @@ overloaded server). Until it has arrived, folders, alarms and state machines are
 type name only (`...FolderType`, DI's `FunctionalGroupType`, `...EventType`, `...ConditionType`,
 `...AlarmType`, `...StateMachineType`): the list says `typeTreeLoaded: false`, and the Devices page
 asks again every 5 s until the full rule applies. Value reads use the DataTypeTree the same way.
+Server-specific structures are decoded with Milo's dynamic codecs, which are built from the
+DataTypeTree on a background thread and never waited for: until they are ready, such a value is
+shown undecoded (encoding id and raw body), and a later value is decoded.
 Discovery waits at most 15 s for the ObjectType, VariableType and DataType trees together; without
 them it runs with the standard types, and the next rescan uses the trees once they are read
 ([docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md), section 3.6).
@@ -958,6 +968,8 @@ the demo server).
   * `DataValueMapperTest`: StatusCode → quality (Good/Uncertain/Bad), name and hex, value
     conversion, structures with their type and fields, undecodable structures kept with their
     encoding id and raw body, matrices as nested lists.
+  * `DynamicCodecsTest`: the dynamic structure codecs are built once, in the background, nobody
+    waits for them, and a failed build is not retried at once.
   * `NodeAttributeReaderTest`: which attributes belong to each NodeClass, bit masks as named
     flags (reserved bits ignored), ValueRank names, attribute DataTypes, compact text for long
     arrays and structures.
