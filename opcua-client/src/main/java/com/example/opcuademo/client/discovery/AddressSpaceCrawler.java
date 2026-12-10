@@ -131,6 +131,8 @@ final class AddressSpaceCrawler {
   private final List<BrowsePathPattern> excludePaths;
   private final TypeRefs excludeTypes;
   private final ObjectTypeTree objectTypes;
+  private final VariableTypeTree variableTypes;
+  private final DataTypeTree dataTypes;
   private final boolean collectInterfaces;
   private final Stats stats = new Stats();
   private final Map<String, Candidate> candidates = new LinkedHashMap<>();
@@ -138,19 +140,49 @@ final class AddressSpaceCrawler {
   private Map<String, List<String>> interfaces = Map.of();
 
   /**
-   * @param objectTypes the server's ObjectTypeTree, or null when it is not read: exclude-types then
-   *     matches the listed types only, not their subtypes
+   * The server's type trees for one run. Each is null while it is not read: Milo reads a tree with
+   * one Browse per type and waits without a limit, which takes minutes on a slow server, so a run
+   * does not wait for them (see {@link TypeTrees}) and the next run uses them.
+   *
+   * @param objects without it, exclude-types matches the listed types only, not their subtypes
+   * @param variables without it, detection rules match the exact VariableType only, and vendor
+   *     type names are not shown
+   * @param data without it, value kinds come from the built-in DataTypes and a few standard
+   *     subtypes only, and vendor DataType names are not shown
+   */
+  record Types(ObjectTypeTree objects, VariableTypeTree variables, DataTypeTree data) {
+
+    /** The names of the trees that are missing, for the log. */
+    List<String> missing() {
+      List<String> missing = new ArrayList<>();
+      if (objects == null) {
+        missing.add("ObjectTypeTree");
+      }
+      if (variables == null) {
+        missing.add("VariableTypeTree");
+      }
+      if (data == null) {
+        missing.add("DataTypeTree");
+      }
+      return missing;
+    }
+  }
+
+  /**
+   * @param types the server's type trees that are read; any of them may be missing
    * @param collectInterfaces read the Interfaces (HasInterface) of Objects that own variables, for
    *     the device rule NAMEPLATE_INTERFACE
    */
   AddressSpaceCrawler(OpcUaClient client, OpcUaClientProperties.Discovery config, SensorDetector detector,
-      ObjectTypeTree objectTypes, boolean collectInterfaces) {
+      Types types, boolean collectInterfaces) {
     this.client = client;
     this.config = config;
     this.detector = detector;
     this.namespaceTable = client.getNamespaceTable();
     this.excludePaths = BrowsePathPattern.compileAll(config.excludePaths());
-    this.objectTypes = objectTypes;
+    this.objectTypes = types.objects();
+    this.variableTypes = types.variables();
+    this.dataTypes = types.data();
     this.excludeTypes = TypeRefs.resolve(config.excludeTypes(), namespaceTable, objectTypes);
     this.collectInterfaces = collectInterfaces;
   }
@@ -600,28 +632,16 @@ final class AddressSpaceCrawler {
   // region classification
 
   private List<SensorDefinition> classify() {
+    // Without the VariableTypeTree only exact type definitions are recognised (see Types).
     TypeHierarchy hierarchy = TypeHierarchy.equalityOnly();
     Function<NodeId, String> typeName = WellKnownNodes::name;
-    try {
-      VariableTypeTree tree = client.getVariableTypeTree();
+    if (variableTypes != null) {
+      VariableTypeTree tree = variableTypes;
       hierarchy = (type, superType) -> type.equals(superType) || tree.isSubtypeOf(type, superType);
       typeName = id -> {
         VariableType vt = tree.getVariableType(id);
         return vt != null && vt.getBrowseName() != null ? vt.getBrowseName().name() : WellKnownNodes.name(id);
       };
-    } catch (Exception e) {
-      String message = "VariableTypeTree unavailable, only exact type definitions are recognised: " + e.getMessage();
-      stats.errors.add(message);
-      log.warn(message);
-    }
-
-    DataTypeTree dataTypes = null;
-    try {
-      dataTypes = client.getDataTypeTree();
-    } catch (Exception e) {
-      String message = "DataTypeTree unavailable, data types are not classified: " + e.getMessage();
-      stats.errors.add(message);
-      log.warn(message);
     }
 
     List<SensorDefinition> sensors = new ArrayList<>();
@@ -663,13 +683,31 @@ final class AddressSpaceCrawler {
     return sensors;
   }
 
+  /** Standard DataTypes that are subtypes of a built-in type, for when the DataTypeTree is not read. */
+  private static final Map<NodeId, OpcUaDataType> STANDARD_SUBTYPES = Map.of(
+      NodeIds.Duration, OpcUaDataType.Double,
+      NodeIds.UtcTime, OpcUaDataType.DateTime,
+      NodeIds.IntegerId, OpcUaDataType.UInt32,
+      NodeIds.Counter, OpcUaDataType.UInt32,
+      NodeIds.LocaleId, OpcUaDataType.String,
+      NodeIds.NumericRange, OpcUaDataType.String);
+
+  /**
+   * The built-in type of a DataType without the server's DataTypeTree: the built-in types
+   * themselves and a few standard subtypes; null for any other type.
+   */
+  static OpcUaDataType builtinWithoutTree(NodeId dataType) {
+    OpcUaDataType builtin = dataType.getNamespaceIndex().intValue() == 0 ? OpcUaDataType.fromNodeId(dataType) : null;
+    return builtin != null ? builtin : STANDARD_SUBTYPES.get(dataType);
+  }
+
   static ValueKind valueKind(DataTypeTree dataTypes, NodeId dataType, Integer valueRank) {
-    if (dataTypes == null || dataType == null || (valueRank != null && valueRank >= 0)) {
+    if (dataType == null || (valueRank != null && valueRank >= 0)) {
       return ValueKind.OTHER; // unknown or array
     }
     OpcUaDataType builtin;
     try {
-      builtin = dataTypes.getBuiltinType(dataType);
+      builtin = dataTypes != null ? dataTypes.getBuiltinType(dataType) : builtinWithoutTree(dataType);
     } catch (RuntimeException e) {
       return ValueKind.OTHER;
     }
@@ -684,7 +722,7 @@ final class AddressSpaceCrawler {
     };
   }
 
-  private static String dataTypeName(DataTypeTree dataTypes, NodeId dataType) {
+  static String dataTypeName(DataTypeTree dataTypes, NodeId dataType) {
     if (dataType == null) {
       return null;
     }
@@ -694,7 +732,13 @@ final class AddressSpaceCrawler {
         return type.getBrowseName().name();
       }
     }
-    return dataType.toParseableString();
+    // Without the tree: the name of a standard type, so it does not change once the tree is read.
+    String standard = WellKnownNodes.name(dataType);
+    if (standard != null && !standard.equals(dataType.toParseableString())) {
+      return standard;
+    }
+    OpcUaDataType builtin = builtinWithoutTree(dataType);
+    return builtin != null && builtin.getNodeId().equals(dataType) ? builtin.name() : dataType.toParseableString();
   }
 
   // endregion

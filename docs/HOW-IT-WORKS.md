@@ -289,12 +289,21 @@ every rescan that changed something.
 ### 3.6 Type trees
 
 Milo builds a type tree with one Browse per type, and every caller waits; on a slow server that
-takes minutes. `discovery/TypeTrees.java` therefore reads the ObjectTypeTree and DataTypeTree on
-the `opcua-type-trees` thread, once per `OpcUaClient`. A web request waits at most 3 s
-(`TypeTrees.WAIT`), then falls back: `NodeAttributeReader` reads BrowseNames instead, `DeviceService`
-recognises folders, alarms and state machines by type name. A crawl, which runs in the background, waits up to 15 s for the ObjectTypeTree
-(`SensorDiscoveryService.TYPE_TREE_WAIT`) for `exclude-types` and the supertypes of device types. A failed read is retried after 30 s; a
-new session starts over. Separately, `OpcUaConnectionManager` drops Milo's own cached trees after a
+takes minutes. `discovery/TypeTrees.java` therefore reads the ObjectTypeTree, VariableTypeTree and
+DataTypeTree on `opcua-type-trees` threads, once per `OpcUaClient`. Nothing waits for them
+without a limit:
+
+* A web request waits at most 3 s (`TypeTrees.WAIT`), then falls back: `NodeAttributeReader`
+  reads BrowseNames instead, `DeviceService` recognises folders, alarms and state machines by type
+  name.
+* A crawl starts all three reads at once and waits at most 15 s for them together
+  (`SensorDiscoveryService.TYPE_TREE_WAIT`). Without a tree it runs anyway, with standard types
+  only: `exclude-types` matches the listed types but not their subtypes (ObjectTypeTree), the
+  detection rules match exact VariableTypes (VariableTypeTree), and value kinds come from the
+  built-in DataTypes plus a few standard subtypes such as Duration (DataTypeTree). The log says
+  which trees were missing, and the next run (a rescan) uses them once they are read.
+
+A failed read is retried after 30 s; a new session starts over. Separately, `OpcUaConnectionManager` drops Milo's own cached trees after a
 server restart or a NamespaceArray change (4.2).
 
 ---

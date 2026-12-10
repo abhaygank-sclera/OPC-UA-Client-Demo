@@ -27,7 +27,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.eclipse.milo.opcua.sdk.client.OpcUaClient;
-import org.eclipse.milo.opcua.sdk.core.typetree.ObjectTypeTree;
 import org.eclipse.milo.opcua.stack.core.AttributeId;
 import org.eclipse.milo.opcua.stack.core.UaException;
 import org.eclipse.milo.opcua.stack.core.types.builtin.DataValue;
@@ -79,8 +78,12 @@ public class SensorDiscoveryService {
   /** How long an API-triggered run waits for a background rescan to finish. */
   private static final Duration API_LOCK_WAIT = Duration.ofSeconds(60);
 
-  /** How long a crawl waits for the server's ObjectTypeTree (read in the background by {@link TypeTrees}). */
-  private static final Duration TYPE_TREE_WAIT = Duration.ofSeconds(15);
+  /**
+   * How long a crawl waits, in all, for the server's type trees (read in the background by
+   * {@link TypeTrees}). Longer than a web request may wait, but bounded: Milo reads a tree with one
+   * Browse per type, which on a slow server takes minutes.
+   */
+  static final Duration TYPE_TREE_WAIT = Duration.ofSeconds(15);
 
   /** How the sensor set is kept up to date, for the API and the web page. */
   public record ChangeDetection(
@@ -379,14 +382,13 @@ public class SensorDiscoveryService {
       List<SensorDefinition> sensors;
       int notLive = 0;
       try {
-        // Subtypes of exclude-types and the supertypes of device types need the ObjectTypeTree; a
-        // crawl may wait for it longer than a web request, and runs without it if it cannot be read.
-        ObjectTypeTree objectTypes = typeTrees.objectTypes(client, TYPE_TREE_WAIT).orElse(null);
-        if (objectTypes == null && !config.excludeTypes().isEmpty()) {
-          log.info("Discovery ({}) runs without the server's type hierarchy: exclude-types matches the listed types "
-              + "only, not their subtypes", trigger);
+        AddressSpaceCrawler.Types types = typeTrees(client);
+        if (!types.missing().isEmpty()) {
+          log.info("Discovery ({}) runs without the server's {}: still being read after {} s, so subtypes are recognised "
+                  + "only for standard types; the next run uses them once they are read",
+              trigger, String.join(", ", types.missing()), TYPE_TREE_WAIT.toSeconds());
         }
-        result = new AddressSpaceCrawler(client, config, detector, objectTypes, collectInterfaces).run();
+        result = new AddressSpaceCrawler(client, config, detector, types, collectInterfaces).run();
         sensors = result.sensors();
         if (config.liveValuesOnly()) {
           LiveValueFilter.Result live = liveFilter.apply(sensors, selected -> readValues(client, selected));
@@ -472,6 +474,25 @@ public class SensorDiscoveryService {
   }
 
   /** Reads the Value attribute with its source timestamp (maxAge 0: fresh from the source), in batches. */
+  /**
+   * The type trees that are read within {@link #TYPE_TREE_WAIT} in all. All three reads start at
+   * once (each on its own background thread), so the wait is not added up.
+   */
+  private AddressSpaceCrawler.Types typeTrees(OpcUaClient client) {
+    typeTrees.objectTypes(client, Duration.ZERO);
+    typeTrees.variableTypes(client, Duration.ZERO);
+    typeTrees.dataTypes(client, Duration.ZERO);
+    long deadline = System.nanoTime() + TYPE_TREE_WAIT.toNanos();
+    return new AddressSpaceCrawler.Types(
+        typeTrees.objectTypes(client, untilDeadline(deadline)).orElse(null),
+        typeTrees.variableTypes(client, untilDeadline(deadline)).orElse(null),
+        typeTrees.dataTypes(client, untilDeadline(deadline)).orElse(null));
+  }
+
+  private static Duration untilDeadline(long deadlineNanos) {
+    return Duration.ofNanos(Math.max(0, deadlineNanos - System.nanoTime()));
+  }
+
   private List<DataValue> readValues(OpcUaClient client, List<SensorDefinition> sensors) throws UaException {
     List<ReadValueId> ids = sensors.stream()
         .map(s -> new ReadValueId(NodeIdMapper.toNodeId(s.nodeId(), client.getNamespaceTable()), AttributeId.Value.uid(),

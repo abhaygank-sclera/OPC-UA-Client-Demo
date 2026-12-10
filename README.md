@@ -434,6 +434,9 @@ overloaded server). Until it has arrived, folders, alarms and state machines are
 type name only (`...FolderType`, DI's `FunctionalGroupType`, `...EventType`, `...ConditionType`,
 `...AlarmType`, `...StateMachineType`): the list says `typeTreeLoaded: false`, and the Devices page
 asks again every 5 s until the full rule applies. Value reads use the DataTypeTree the same way.
+Discovery waits at most 15 s for the ObjectType, VariableType and DataType trees together; without
+them it runs with the standard types, and the next rescan uses the trees once they are read
+([docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md), section 3.6).
 
 What the OPC UA standards define for telling devices, their properties and their variables apart
 (core Part 3, DI's `DeviceSet`, Machinery's `Machines`, nameplate interfaces), how the rules follow

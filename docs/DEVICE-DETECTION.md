@@ -418,7 +418,7 @@ the algorithm onto the code and lists where the implementation differs from the 
 
 | Part of the algorithm | Code |
 |---|---|
-| Step 1, infrastructure by type | `AddressSpaceCrawler.follow` with `discovery/TypeRefs.java`; subtypes through the ObjectTypeTree, which a crawl waits up to 15 s for. The Server, Types and Views NodeId check stays. |
+| Step 1, infrastructure by type | `AddressSpaceCrawler.follow` with `discovery/TypeRefs.java`; subtypes through the ObjectTypeTree, which a crawl waits up to 15 s for (with the other type trees) and otherwise runs without. The Server, Types and Views NodeId check stays. |
 | HasInterface markers | `AddressSpaceCrawler.readInterfaces`, `AddressSpaceBrowser.interfacesOf`; stored as `interfaces` on `model/NodeSummary.java`. Only for Objects that own a variable, and for their types and supertypes outside namespace 0, each type once. |
 | Step 0, entry points | `DeviceClassifier.isEntryPoint`: DI `DeviceSet` and Machinery `Machines` by NodeId with namespace URI, or an Object named so directly below Objects. |
 | Step 2, rules 0–6 | `device/DeviceClassifier.java` (`detect`), with type checks from `DeviceService.kinds`. |

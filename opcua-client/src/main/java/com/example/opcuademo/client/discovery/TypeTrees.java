@@ -16,13 +16,14 @@ import java.util.function.LongSupplier;
 import org.eclipse.milo.opcua.sdk.client.OpcUaClient;
 import org.eclipse.milo.opcua.sdk.core.typetree.DataTypeTree;
 import org.eclipse.milo.opcua.sdk.core.typetree.ObjectTypeTree;
+import org.eclipse.milo.opcua.sdk.core.typetree.VariableTypeTree;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
- * The server's ObjectType and DataType trees for web requests, without waiting for them.
+ * The server's ObjectType, VariableType and DataType trees, without waiting for them.
  *
  * <p>Milo builds a tree on the first {@code getXxxTypeTree()} call by browsing the server's whole
  * type hierarchy, one Browse per type, and every caller waits until it is done; it is then
@@ -52,6 +53,8 @@ public class TypeTrees {
       new Slot<>("ObjectTypeTree", OpcUaClient::getObjectTypeTree, executor, RETRY_AFTER, System::nanoTime);
   private final Slot<OpcUaClient, DataTypeTree> dataTypes =
       new Slot<>("DataTypeTree", OpcUaClient::getDataTypeTree, executor, RETRY_AFTER, System::nanoTime);
+  private final Slot<OpcUaClient, VariableTypeTree> variableTypes =
+      new Slot<>("VariableTypeTree", OpcUaClient::getVariableTypeTree, executor, RETRY_AFTER, System::nanoTime);
 
   /** The ObjectTypeTree if it is read within {@code wait}, else empty while it is read in the background. */
   public Optional<ObjectTypeTree> objectTypes(OpcUaClient client, Duration wait) {
@@ -63,11 +66,17 @@ public class TypeTrees {
     return dataTypes.get(client, wait);
   }
 
+  /** The VariableTypeTree if it is read within {@code wait}, else empty while it is read in the background. */
+  public Optional<VariableTypeTree> variableTypes(OpcUaClient client, Duration wait) {
+    return variableTypes.get(client, wait);
+  }
+
   @EventListener
   public void onSessionActivated(OpcUaSessionActivatedEvent event) {
     if (!event.isSameSession()) {
       objectTypes.reset();
       dataTypes.reset();
+      variableTypes.reset();
     }
   }
 
