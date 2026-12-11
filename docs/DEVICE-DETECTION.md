@@ -411,7 +411,7 @@ the algorithm onto the code and lists where the implementation differs from the 
 | `opcua.devices.rules` | all eight | The rules that may fire. The order is fixed (section 4). |
 | `opcua.devices.paths` | `[]` | Rule 0: browse-path globs of devices, folders allowed. |
 | `opcua.devices.types` | `[]` | Rule 0: ObjectTypes (NodeId or BrowseName) whose instances, subtypes included, are devices. |
-| `opcua.devices.exclude-paths` | `Objects/ServerControl` | Never devices, with everything below them (unchanged). |
+| `opcua.devices.exclude-paths` | `Objects/ServerControl` | Never devices, with everything below them (unchanged). Device detection only: discovery still records them and monitors their variables; `opcua.discovery.exclude-paths` skips them there too. |
 | `opcua.discovery.exclude-types` | ServerType, AliasNameCategoryType, BaseEventType, StateMachineType | Step 1: skipped by discovery with their subtree, subtypes included. `[]` turns it off. |
 
 ### Where each part is

@@ -333,6 +333,12 @@ grep -c '^event:reading' live.txt
   next one, and the current value again when the stream comes back.
 * No login: anyone who can open the web page can open a stream and make the client monitor a
   device's values (within the limits above).
+* A value monitored **only** on demand that the server renumbers or deletes is noticed late. A
+  rescan has nothing to announce for a variable discovery did not choose, so the page keeps the
+  old MonitoredItem until it sends its set again: on the next `sensors` event, a new stream, or
+  when a device is opened or closed. The 30 s list reload does not resend an unchanged set. With
+  `include-all-variables: true` (the default) this does not happen, because discovery monitors
+  every readable variable itself ([HOW-IT-WORKS.md §4.4](HOW-IT-WORKS.md#44-what-each-kind-of-change-does)).
 
 ---
 

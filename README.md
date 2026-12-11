@@ -164,7 +164,10 @@ flowchart LR
     SSE["SseBroadcaster"]
     API["REST controllers"]
     HEALTH["Health + Micrometer"]
-    UI["index.html (client workbench)<br/>+ client.html, devices.html (vanilla JS)"]
+    HD["HandlerDispatcher<br/>per-sensor handlers"]
+    LIVE["DeviceService + DeviceLiveService<br/>devices, one live stream per page"]
+    UI["index.html (client workbench)<br/>+ client.html (vanilla JS)"]
+    DUI["devices.html (vanilla JS)"]
   end
 
   CM -- "OPC UA binary over TCP" --- AS
@@ -178,10 +181,16 @@ flowchart LR
   REG -- "SensorsChangedEvent" --> SUB
   SUB -- "Publish responses" --> STORE
   SUB -- "SensorReadingEvent" --> SSE
+  SUB -- "SensorReadingEvent" --> HD
+  HD -- "readings of the devices a page shows" --> LIVE
+  NODES --> LIVE
+  LIVE -- "acquire / release (on demand)" --> REG
   ATTR -- "Read / Browse" --> CM
-  API --> NODES & ATTR & REG & STORE & CM & SUB & SEC
-  SSE -- "text/event-stream" --> UI
+  API --> NODES & ATTR & REG & STORE & CM & SUB & SEC & LIVE
+  SSE -- "text/event-stream /api/stream" --> UI
+  LIVE -- "text/event-stream /api/devices/live" --> DUI
   API -- JSON --> UI
+  API -- JSON --> DUI
   HEALTH --> CM & SUB
 ```
 
@@ -195,6 +204,8 @@ work:
 | `opcua-subscription-control` | create/recreate subscription, add/remove MonitoredItems (serial) |
 | `opcua-data` | DataValue → `SensorReading`, store, metrics, Spring event |
 | `opcua-subscription-watchdog` | stale check |
+| `opcua-type-trees` | reads the server's ObjectType, VariableType and DataType trees once per session; nobody waits for them without a limit |
+| `opcua-dynamic-codecs` | builds the decoders for the server's own structure types; nobody waits, values are shown undecoded until it is done |
 | `sse-broadcast` | writes to SSE clients (bounded queue; a slow browser never slows the data path) |
 | `opcua-handlers` | matches sensors to handlers after each sensor change, and their devices every 30 s (section 12) |
 | `handler-<name>` | one per forwarding handler: batches its buffer and POSTs it, retries with backoff |
@@ -333,6 +344,12 @@ Objects folder):
   Depth is limited by `max-depth`. These parts can still be browsed in the tree and read with
   `GET /api/nodes/{nodeId}`; to put them in the inventory as well, add them to `browse-roots`
   (e.g. `["i=85", "i=86"]`) and set `skip-namespace-zero: false`.
+* **Skipped by type** (`exclude-types`): an Object of type ServerType, AliasNameCategoryType,
+  BaseEventType (events, conditions, alarms) or StateMachineType, or of a subtype of one, is
+  skipped with everything below it, in any namespace. This also covers Server and Aliases.
+  A vendor's own infrastructure is not covered: Prosys' `Objects/ServerControl` is discovered and
+  its 8 variables are monitored (it is only kept off the Devices page, see [Devices](#devices)). List such
+  Objects in `exclude-paths` to skip them here too.
 * **Properties are never monitored.** HasProperty children are read as metadata of their parent
   (EngineeringUnits, EURange). A PropertyType variable reached through another reference (a
   DI-style `Identification` folder that Organizes the nameplate) is listed, but not monitored.
@@ -349,10 +366,13 @@ wins and is recorded as `detectionReason`:
 | 3 | *Optional, off by default* (`fallback.enabled`): numeric or boolean, readable, BrowseName matches `fallback.name-pattern` | `Fallback: numeric, readable, name matches '...'` |
 | 4 | *On by default* (`include-all-variables`): **any** readable variable, whatever its name, type or DataType. Set it to `false` to monitor only rules 1–3. | `Readable variable (string), include-all-variables` |
 
-At most `subscription.max-monitored-items` (default 10000) variables get a MonitoredItem; the
-rest stay in the inventory, show `monitoring.status=LIMIT_REACHED`, are counted in
-`/api/connection` (`subscription.notMonitoredBeyondLimit`) and logged as a warning whenever their
-number changes.
+A variable none of these rules chose can still be monitored while a Devices page shows its device;
+it then has the rule `ON_DEMAND` (section 12).
+
+At most `subscription.max-monitored-items` (default 10000) variables get a MonitoredItem, those
+monitored on demand first, then the discovered ones in browse-path order. The rest stay in the
+inventory, show `monitoring.status=LIMIT_REACHED`, are counted in `/api/connection`
+(`subscription.notMonitoredBeyondLimit`) and logged as a warning whenever their number changes.
 
 **Only sensor values** (`live-values-only`, off by default). This filter applies on top of all
 four rules. A variable is kept only if its value is a **number or boolean, single or a 1-D
@@ -428,7 +448,9 @@ modelling give markers. `GET /api/devices` and the Devices page (`DeviceClassifi
 3. **Alarms, conditions and state machines** (subtypes of BaseEventType and StateMachineType) and
    paths in `opcua.devices.exclude-paths` (default: `Objects/ServerControl`, Prosys' simulation
    controls) are never devices, and nothing inside them belongs to one. Discovery already skips
-   them by type (`opcua.discovery.exclude-types`).
+   alarms, conditions and state machines by type (`opcua.discovery.exclude-types`). It does not
+   skip `devices.exclude-paths`: ServerControl's variables are still discovered and monitored. Add
+   the path to `opcua.discovery.exclude-paths` as well to drop them everywhere.
 4. A device inside another one is listed on its own, with `parentDevice` (shown as "part of …").
 
 A device's members are split into **properties** (PropertyType or HasProperty; nameplate ones are
@@ -550,7 +572,7 @@ can be logged.
 | `deadband-type` | Absolute | `None`, `Absolute` (change must exceed `deadband-value` in engineering units) or `Percent` (of the EURange). Applied to **numeric** sensors only. Percent is requested only for sensors with an EURange; others get no deadband. If the server rejects the filter, the item is created again without one. |
 | `deadband-value` | 0.1 | See above. 0-100 for Percent. |
 | `batch-size` | 500 | Maximum MonitoredItems per CreateMonitoredItems call. Milo also honours the server's `MaxMonitoredItemsPerCall` operation limit. |
-| `max-monitored-items` | 10000 | Upper bound on MonitoredItems. Variables beyond it are discovered and listed but not monitored (`LIMIT_REACHED`). |
+| `max-monitored-items` | 10000 | Upper bound on MonitoredItems. Variables monitored on demand by a Devices page come first. Variables beyond it are discovered and listed but not monitored (`LIMIT_REACHED`). |
 | `history-size` | 500 | Readings kept per sensor in memory (`/history`). |
 | `stale-check-interval-ms` | 2000 | How often the stale check runs. The subscription is **stale** when neither data nor keep-alive arrived for `publishing interval × max keep-alive count × 2` (revised values; 20 s by default). |
 

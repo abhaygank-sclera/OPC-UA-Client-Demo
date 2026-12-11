@@ -108,8 +108,15 @@ flowchart LR
   ATTR["NodeAttributeReader<br/>(Read, Browse on demand)"] --> API
   NODES --> DEV["device<br/>DeviceService"]
   DEV --> API
+  SUB -- "SensorReadingEvent" --> HD["handler<br/>HandlerDispatcher"]
+  HD -- "readings of the devices<br/>a page shows" --> LIVE["device<br/>DeviceLiveService"]
+  DEV --> LIVE
+  LIVE -- "acquire / release<br/>(on demand)" --> REG["SensorRegistry"]
+  REG -- "SensorsChangedEvent<br/>(on demand)" --> SUB
   WEB -- "SSE /api/stream" --> UI["index.html / client.html"]
+  LIVE -- "SSE /api/devices/live" --> DUI["devices.html"]
   API -- "JSON /api/*" --> UI
+  API -- "JSON /api/*" --> DUI
 ```
 
 A typical start:
@@ -271,8 +278,10 @@ the services so the API stays stable when the internals change.
 | `static/devices.html` | The **Devices** page: only the devices (`/api/devices`), as a tree: top-level devices with their parts (`parentDevice`) inside, at every level, with path, type, the rule that found each ("found by") and counts; the filter also finds parts and opens their parents. Opening a device shows an info bar (name, type, found by, path, properties with nameplate marked, Online/Offline, Read now), its object's attributes on request, its values as round tiles (ring colour by kind and quality; icon, value and unit, name, quality, data type, age) and its methods. All values of the open devices stream live over the page's own stream (`/api/devices/live`, a per-sensor handler; values discovery did not choose are monitored while shown); only values that cannot be monitored are read every 5 s. A tile opens to all its attributes. Light and dark follow the system. |
 | `static/client.html` | The "Client view" page, with these panels:<br>• the session;<br>• the subscription, requested vs. revised;<br>• traffic and quality charts;<br>• monitored items with sparklines;<br>• a detail chart with Read-now;<br>• endpoints and namespaces;<br>• discovery and change detection;<br>• the client log. |
 
-Both pages are plain HTML and JavaScript served by Spring Boot, so there is no separate front-end
-build. They load data from `/api/*` and stay current through the SSE stream `/api/stream`.
+The three pages are plain HTML and JavaScript served by Spring Boot, so there is no separate
+front-end build. They load data from `/api/*`. `index.html` and `client.html` stay current through
+the SSE stream `/api/stream`; `devices.html` has a stream of its own, `/api/devices/live`, with
+only the readings of the devices it shows ([LIVE-STREAM.md](LIVE-STREAM.md)).
 
 ### `src/test/`
 

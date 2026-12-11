@@ -144,6 +144,10 @@ Rule 4 is last on purpose. A variable that matches a more specific rule keeps it
 reason, such as "TypeDefinition is AnalogItemType". Only the rest are labelled
 `Readable variable (numeric|boolean|string|other), include-all-variables`.
 
+Added later: `detectionRule` can also be `ON_DEMAND`. That is not a detector rule: it marks a
+variable none of the rules chose that is monitored while a Devices page shows its device
+([LIVE-STREAM.md §6](LIVE-STREAM.md#6-on-demand-monitoring)).
+
 Rule 4 also takes variables with a `null` DataType or value, such as `Test` right after it was
 created, and strings or arrays. Their values are shown as text. A numeric variable gets the
 configured deadband filter; others get a plain data change filter.

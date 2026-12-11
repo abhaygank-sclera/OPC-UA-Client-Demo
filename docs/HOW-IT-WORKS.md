@@ -42,7 +42,10 @@ flowchart LR
   DEV["device<br/>DeviceService"]
   API["api<br/>REST controllers"]
   SSE["web<br/>SseBroadcaster"]
-  UI["index.html, client.html,<br/>devices.html"]
+  HD["handler<br/>HandlerDispatcher"]
+  LIVE["device<br/>DeviceLiveService"]
+  UI["index.html, client.html"]
+  DUI["devices.html"]
 
   CON -- "secure channel + session" --- SRV
   CON -- "OpcUaSessionActivatedEvent" --> DIS
@@ -56,10 +59,16 @@ flowchart LR
   SUB -- "AddressSpaceChangedEvent<br/>(model change event)" --> DIS
   SUB --> STORE
   SUB -- "SensorReadingEvent" --> SSE
+  SUB -- "SensorReadingEvent" --> HD
+  HD -- "readings of the devices<br/>a page shows" --> LIVE
+  LIVE -- "acquire / release<br/>(on demand)" --> SENS
   NODES --> DEV
+  DEV --> LIVE
   NODES & SENS & STORE & DEV --> API
   API -- "JSON /api/*" --> UI
+  API -- "JSON /api/*" --> DUI
   SSE -- "SSE /api/stream" --> UI
+  LIVE -- "SSE /api/devices/live" --> DUI
 ```
 
 | # | Step | What happens | Code |
@@ -69,12 +78,13 @@ flowchart LR
 | 3 | Discover | Breadth-first crawl: every node goes into the inventory, the variables chosen for monitoring into the sensor list | `discovery/SensorDiscoveryService.java`, `discovery/AddressSpaceCrawler.java` |
 | 4 | Apply the difference | The sensor list computes added, removed and changed; only those MonitoredItems are created or deleted | `discovery/SensorRegistry.java`, `SensorSubscriptionService.synchronizeItems` |
 | 5 | Receive | Each notification becomes a `SensorReading`: latest value plus a bounded history | `subscription/DataValueMapper.java`, `subscription/ReadingStore.java` |
-| 6 | Serve | REST for state and fresh reads; SSE pushes readings and changes to every open page | `api/*Controller.java`, `web/SseBroadcaster.java` |
+| 6 | Serve | REST for state and fresh reads. SSE `/api/stream` pushes every reading and change to the main and client pages; each Devices page gets only the readings of the devices it shows, over a stream of its own (7.4) | `api/*Controller.java`, `web/SseBroadcaster.java`, `device/DeviceLiveService.java` |
 | 7 | Keep up | Rescans, model change events and reconnects repeat steps 3 and 4 | [3.1](#31-when-discovery-runs) |
 
 Milo's callback threads must not block, so every callback only hands work to a named client
 thread: `opcua-connection`, `opcua-discovery`, `opcua-subscription-control`, `opcua-data`,
-`opcua-subscription-watchdog`, `opcua-type-trees` and `sse-broadcast`.
+`opcua-subscription-watchdog`, `opcua-type-trees`, `opcua-dynamic-codecs`, `sse-broadcast`,
+`opcua-handlers`, one `handler-<name>` per forwarding handler, and `devices-live`.
 
 ---
 
@@ -247,6 +257,14 @@ The visited set means each node is browsed once, so cycles end. Breadth-first or
 first recorded path the shortest. A browse path is the chain of BrowseNames from the root, e.g.
 `Objects/Simulation/Counter`.
 
+Server and Aliases are therefore skipped twice over: by NodeId or namespace 0, and by type
+(ServerType, AliasNameCategoryType), so the type check still catches a copy of them in another
+namespace. A vendor's own infrastructure is neither a standard node nor of an excluded type, so it
+passes every check: Prosys' `Objects/ServerControl` (type `SimulationControlType`) is discovered
+and its 8 variables are monitored. `devices.exclude-paths` keeps it off the Devices page only
+(6.3). To skip such an Object in discovery as well, list its path in `discovery.exclude-paths` or
+its type name in `discovery.exclude-types`.
+
 5. With the standard device rules on (`devices.detection: standard` and `NAMEPLATE_INTERFACE` in
    `devices.rules`), the crawl then reads **Interfaces**: one batched Browse of forward HasInterface
    references for every Object that owns a variable, and for each of their types and supertypes
@@ -399,6 +417,7 @@ sequenceDiagram
 | A node was added | Found by the next rescan, model change event or reconnect | **added**: item created, SSE `sensors`. |
 | A namespace URI disappeared | Its NodeIds cannot be resolved | Items `FAILED` locally; the next rescan removes the sensors. |
 | A variable's attributes changed (DataType, unit, paths, …) | Its `SensorDefinition` differs | **changed**: the item is re-created only if its filter must change (e.g. a DataType that becomes numeric gets the deadband). |
+| A variable that only a Devices page monitors (on demand, 7.4) got a new identifier or was deleted | Its item fails. Discovery chose neither the old nor the new NodeId, so the rescan has nothing to announce | The old item stays until the page sends its set again: on the next `sensors` event, a new stream, or when a device is opened or closed (the 30 s list reload does not resend an unchanged set). The device index is rebuilt from the new inventory before `sensors` is sent, so the new NodeId is then acquired and the old one released. With `include-all-variables: true` (the default) discovery monitors every readable variable itself, so this is the ordinary renumbering above. |
 
 The diff compares NodeIds, so a renumbered node looks like a deleted node plus a new one. With
 `live-values-only` it is also checked for a live value from scratch.
@@ -447,6 +466,9 @@ its device (7.4).
 | 3 | `NAME_HEURISTIC` | Numeric or boolean, readable, BrowseName matches `discovery.fallback.name-pattern` | `discovery.fallback.enabled` (false) |
 | 4 | `ANY_VARIABLE` | Readable, whatever its name, type or DataType | `discovery.include-all-variables` (true) |
 
+A fifth value, `ON_DEMAND`, is never set by the detector: it marks a variable discovery did not
+choose that is monitored because a Devices page shows its device (7.4).
+
 *Readable* means UserAccessLevel (or AccessLevel, if missing) has CurrentRead; rules 1 and 2 do not
 check it. The *value kind* (`model/ValueKind.java`) comes from the DataType's built-in type:
 `NUMERIC`, `BOOLEAN`, `STRING` (String, LocalizedText) or `OTHER`. An array ValueRank or an unknown
@@ -474,7 +496,7 @@ an event item on the Server object for model change events. Keys under `opcua.su
 | `trigger` | StatusValue | DataChangeFilter trigger of every data item |
 | `deadband-type`, `deadband-value` | Absolute, 0.1 | `NUMERIC` sensors only; `Percent` only for sensors with an EURange |
 | `batch-size` | 500 | Items per CreateMonitoredItems call |
-| `max-monitored-items` | 10000 | Upper bound in browse-path order; the rest are `LIMIT_REACHED` (warning in the log) |
+| `max-monitored-items` | 10000 | Upper bound: variables monitored on demand first, then the discovered ones in browse-path order; the rest are `LIMIT_REACHED` (warning in the log) |
 | `history-size` | 500 | Readings kept per sensor |
 | `stale-check-interval-ms` | 2000 | How often the stale check runs |
 
@@ -516,8 +538,8 @@ it shows (7.4).
 
 | Event | Sent when | Data | Pages |
 |---|---|---|---|
-| `snapshot` | A page opens the stream | connection info and the latest reading of every sensor | all three fill their views |
-| `reading` | Every notification | one `SensorReading` | update the row, chart or device table |
+| `snapshot` | A page opens the stream | connection info and the latest reading of every sensor | both fill their views |
+| `reading` | Every notification | one `SensorReading` | update the row or chart |
 | `connection` | State change, target change, failed connection attempt | `ConnectionInfo`, as `GET /api/connection` | status, session, certificate prompt |
 | `sensors` | The sensor list changed | `trigger`, `count`, `added`, `removed`, `changed` | `index.html` reloads the Data Access View; `client.html` reloads and tags rows *new* or *updated* for 60 s |
 | `log` | A client log line, INFO and above | `LogEntry` | log panels of `index.html` and `client.html` |
@@ -558,6 +580,8 @@ rules are explained in [DEVICE-DETECTION.md](DEVICE-DETECTION.md).
   conditions, alarms and state machines (subtypes of BaseEventType or StateMachineType; by type
   name while the type tree is not read), and `devices.exclude-paths` (default
   `Objects/ServerControl`, Prosys' simulation controls). Nothing below them belongs to a device.
+  `devices.exclude-paths` affects device detection only: discovery still records those Objects
+  and monitors their variables (3.2).
 * Objects below a Variable (metadata of that variable).
 * **Entry points**: DI's `DeviceSet`, Machinery's `Machines`, or an Object named `DeviceSet` or
   `Machines` directly below Objects. They only group devices.
@@ -643,7 +667,8 @@ matches is shown inside its parents, which open on the way.
 
 | Left out | Why | Where it still is |
 |---|---|---|
-| Server, Aliases, events, alarms, state machines | `discovery.exclude-types` (not discovered) and the exclusion of 6.3 | Address-space tree on the main page (browsed live) |
+| Server, Aliases, events, alarms, state machines | not discovered: Server and Aliases by NodeId and namespace 0, all of them by `discovery.exclude-types` (3.2); also the exclusion of 6.3 | Address-space tree on the main page (browsed live) |
+| Objects on `devices.exclude-paths` (default `Objects/ServerControl`) | never devices (6.3) | still discovered and monitored: main page, `/api/sensors` |
 | Variables below folders only, or below excluded Objects | no device above them | `variablesOutsideDevices`; main page and `/api/nodes` |
 | Metadata of variables (EngineeringUnits, EURange, …) | below a Variable | shown with the variable (unit, range) |
 | Properties as live values | properties are never monitored (5.1) | read fresh when a device is opened |
