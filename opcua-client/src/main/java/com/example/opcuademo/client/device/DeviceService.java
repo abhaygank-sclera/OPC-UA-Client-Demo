@@ -19,6 +19,7 @@ import com.example.opcuademo.client.discovery.TypeTrees;
 import com.example.opcuademo.client.model.AttributeInfo;
 import com.example.opcuademo.client.model.DataValueDto;
 import com.example.opcuademo.client.model.EuRange;
+import com.example.opcuademo.client.model.MethodArgument;
 import com.example.opcuademo.client.model.NodeSummary;
 import com.example.opcuademo.client.model.SensorDefinition;
 import com.example.opcuademo.client.model.SensorReading;
@@ -93,8 +94,16 @@ public class DeviceService {
       boolean identification, String dataType, String unit, EuRange euRange, List<String> accessLevel,
       String description, boolean monitored, String monitoring, DataValueDto value) {}
 
-  /** A method of a device; listed, not called. */
-  public record DeviceMethod(String nodeId, String name, String displayName, String path) {}
+  /**
+   * A method of a device; listed, not called.
+   *
+   * @param inputArguments its arguments, as discovery read them (empty when it has none, or they
+   *     were not read)
+   * @param outputArguments its results, likewise
+   */
+  public record DeviceMethod(
+      String nodeId, String name, String displayName, String path, String description,
+      List<MethodArgument> inputArguments, List<MethodArgument> outputArguments) {}
 
   /**
    * One device: its attributes, read from the server, its properties, data variables and methods.
@@ -192,7 +201,8 @@ public class DeviceService {
         .filter(m -> m.kind() == Kind.VALUE).map(m -> variable(m, read)).toList();
     List<DeviceMethod> methods = device.members().stream()
         .filter(m -> m.kind() == Kind.METHOD)
-        .map(m -> new DeviceMethod(m.node().nodeId(), m.name(), m.node().displayName(), m.node().path()))
+        .map(m -> new DeviceMethod(m.node().nodeId(), m.name(), m.node().displayName(), m.node().path(),
+            m.node().description(), m.node().inputArguments(), m.node().outputArguments()))
         .toList();
     return new DeviceDetails(summary(device), attributes, properties, data, methods, Instant.now(), readError);
   }

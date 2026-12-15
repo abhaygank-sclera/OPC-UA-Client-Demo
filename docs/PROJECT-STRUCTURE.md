@@ -26,15 +26,16 @@ server to the browser.
 
 ```
 opcua-demo/
-├── pom.xml                 parent build: Java 21, Spring Boot 3.5, Milo 1.1.8, the two modules
+├── pom.xml                 parent build: Java 21, Spring Boot 3.5, Milo 1.1.8, the three modules
 ├── mvnw, mvnw.cmd, .mvn/   Maven Wrapper
 ├── opcua-client/           the client application
-├── demo-server/            simulated OPC UA server (tests, Docker default)
+├── demo-server/            simulated OPC UA server (tests, local runs)
+├── mock-vdms/              stand-in VDMS: MySQL tables and a dashboard, to test the client's /api/vdms
 ├── docs/                   design notes (this file, HOW-IT-WORKS.md, AUTO-DISCOVERY.md, DEVICE-DETECTION.md, LIVE-STREAM.md)
 ├── tools/prosys/           adds sample DI devices to a Prosys Simulation Server project (not built)
 ├── README.md               quick start, architecture, configuration, API, troubleshooting
 ├── Dockerfile              multi-stage build of both images
-├── docker-compose.yml      runs both containers
+├── docker-compose.yml      runs the client container
 ├── .env                    machine-specific settings (git-ignored)
 ├── security/               runtime only: certificates, keystores, PKI folders (git-ignored)
 ├── data/                   runtime only: discovery cache, remembered server (git-ignored)
@@ -43,16 +44,17 @@ opcua-demo/
 
 | Item | Why it is there |
 |---|---|
-| `pom.xml` | The parent Maven build. Versions are set in one place: Java 21, Spring Boot 3.5, the Milo BOM 1.1.8 and springdoc. Lists the modules `demo-server` and `opcua-client`. |
+| `pom.xml` | The parent Maven build. Versions are set in one place: Java 21, Spring Boot 3.5, the Milo BOM 1.1.8 and springdoc. Lists the modules `demo-server`, `opcua-client` and `mock-vdms`; the first two inherit these settings, `mock-vdms` does not. |
 | `mvnw`, `mvnw.cmd`, `.mvn/` | The Maven Wrapper. It builds with a fixed Maven version, so Maven does not have to be installed. |
 | `opcua-client/` | The client application: connects to the server, discovers the sensors, subscribes to them, and serves the REST API, the SSE stream and the web pages (section 2). |
-| `demo-server/` | A small OPC UA server built with Milo that simulates sensors (section 3). The integration tests start it in-process. In Docker it is the default server unless `.env` points elsewhere. |
+| `demo-server/` | A small OPC UA server built with Milo that simulates sensors (section 3). The integration tests start it in-process. Docker Compose does not run it; started with `java -jar`, it is the client container's default server unless `.env` points elsewhere. |
+| `mock-vdms/` | A small stand-in for the VDMS edge server, to test the client end to end. It sends the client its configuration and point list through `/api/vdms`, stores the readings in the edge schema's three MySQL tables, and shows them on a dashboard (port 9090). Its parent is Spring Boot 3.2.2, not this repository's `pom.xml`, because that version's libraries are in the local Maven cache. MySQL and phpMyAdmin run from its own `docker-compose.yml`. See its [README](../mock-vdms/README.md). |
 | `docs/` | Design notes. [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md) explains the runtime logic end to end: connection, discovery, NodeId changes, device detection and which data is collected. [`AUTO-DISCOVERY.md`](AUTO-DISCOVERY.md) explains how added and removed nodes and live values are detected. [`DEVICE-DETECTION.md`](DEVICE-DETECTION.md) collects what the OPC UA standards define for telling devices, properties and variables apart, and how the client's device rules follow from it. [`LIVE-STREAM.md`](LIVE-STREAM.md) explains how the Devices page gets its values in real time: its own stream and handler, on-demand monitoring, the messages and the failure cases. |
 | `tools/prosys/` | A stand-alone Java file, run with `java ProsysDiGen.java`. It writes a DI-style DeviceSet (chiller, compressor, power meter) into a Prosys Simulation Server project, to test the client against a realistic plant. It is not part of the Maven build. See its [README](../tools/prosys/README.md). |
 | `README.md` | Quick start, architecture, configuration, REST API, troubleshooting, tests. |
-| `Dockerfile` | A multi-stage build. A Maven stage builds both jars, then a slim JRE image is made per application (targets `demo-server` and `opcua-client`). |
-| `docker-compose.yml` | Runs both containers and publishes ports 8080 (web UI) and 4840 (demo server). It mounts `security/` and `data/` so certificates and the cache survive restarts, reads `.env`, and maps the Docker host's name so the client can reach a server on the host, such as Prosys. |
-| `.env` | Settings for this machine: the Prosys endpoint and the discovery options. It is git-ignored; delete it to use the demo server again. |
+| `Dockerfile` | A multi-stage build. A Maven stage builds the `demo-server` and `opcua-client` jars (it reads `mock-vdms/pom.xml`, because Maven needs every module's pom, but does not build it), then a slim JRE image is made per application (targets `demo-server` and `opcua-client`). |
+| `docker-compose.yml` | Runs the client container and publishes port 8080 (web UI); the OPC UA server runs outside it (Prosys, or the demo server as a jar). It mounts `security/` and `data/` so certificates and the cache survive restarts, reads `.env`, and maps the Docker host's name so the client can reach a server on the host, such as Prosys. |
+| `.env` | Settings for this machine: the Prosys endpoint and the discovery options. It is git-ignored; without it the client container uses the demo server on this machine. |
 | `security/` | Created at runtime. Holds the client and demo-server certificates and keystores, and the PKI folders `trusted/`, `rejected/` and `issuer/`. You trust a server by moving its certificate from `rejected/certs` to `trusted/certs`. |
 | `data/discovered-sensors.json` | Created at runtime: the discovery cache. On startup the client subscribes right away from it, before the first crawl has finished. |
 | `data/connection.json` | Created when a server is chosen in the Connect dialog: that server and its settings, without the password. Deleted by "Use configured default". |

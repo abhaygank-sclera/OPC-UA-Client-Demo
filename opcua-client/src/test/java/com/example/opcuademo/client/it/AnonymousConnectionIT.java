@@ -195,6 +195,12 @@ class AnonymousConnectionIT {
     assertThat(supply.get("paths")).hasSize(2);
     assertThat(supply.get("monitoring").get("status").asText()).isEqualTo("MONITORED");
     assertThat(supply.get("latest").get("quality").asText()).isEqualTo("GOOD");
+    // Onboarding attributes, read by discovery.
+    assertThat(supply.get("identifierType").asText()).isEqualTo("String");
+    assertThat(supply.get("valueRank").asInt()).isEqualTo(-1);
+    assertThat(supply.get("userAccessLevel")).extracting(JsonNode::asText).contains("CurrentRead");
+    assertThat(supply.get("minimumSamplingInterval").isNumber()).isTrue();
+    assertThat(supply.get("historizing").isBoolean()).isTrue();
 
     // The ns=<index> form is accepted too.
     assertThat(get("/api/sensors/" + encode("ns=2;s=BACnet/Device_1002/Zone3/CO2"), HttpStatus.OK).get("nodeId").asText()).isEqualTo(CO2);
@@ -241,6 +247,11 @@ class AnonymousConnectionIT {
     List<String> ids = inventory.get("nodes").findValuesAsText("nodeId");
     assertThat(ids).contains(SUPPLY_TEMP, NS + "Config/PollRate");
     assertThat(inventory.get("nodes").findValuesAsText("referenceType")).contains("HasProperty", "Organizes", "HasComponent");
+    JsonNode ahu1 = get("/api/nodes?q=AHU1&nodeClass=Object", HttpStatus.OK).get("nodes").get(0);
+    assertThat(ahu1.get("nodeId").asText()).isEqualTo(NS + "BACnet/Device_1001/AHU1");
+    assertThat(ahu1.get("description").asText()).as("onboarding attribute").isEqualTo("Air handling unit 1");
+    assertThat(ahu1.get("eventNotifier").isArray()).isTrue();
+    assertThat(ahu1.get("identifierType").asText()).isEqualTo("String");
 
     JsonNode monitored = get("/api/nodes?nodeClass=Variable&monitored=true", HttpStatus.OK);
     assertThat(monitored.get("matched").asInt()).isEqualTo(6);

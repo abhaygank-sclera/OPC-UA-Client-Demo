@@ -13,6 +13,7 @@ import com.example.opcuademo.client.discovery.DiscoveryInProgressException;
 import com.example.opcuademo.client.discovery.NodeNotFoundException;
 import com.example.opcuademo.client.model.StatusCodeInfo;
 import com.example.opcuademo.client.subscription.DataValueMapper;
+import com.example.opcuademo.client.vdms.VdmsNotLinkedException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.time.Instant;
@@ -59,8 +60,8 @@ public class ApiExceptionHandler {
     return error(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage(), request, null);
   }
 
-  @ExceptionHandler(DiscoveryInProgressException.class)
-  ResponseEntity<ApiError> conflict(DiscoveryInProgressException e, HttpServletRequest request) {
+  @ExceptionHandler({DiscoveryInProgressException.class, VdmsNotLinkedException.class})
+  ResponseEntity<ApiError> conflict(RuntimeException e, HttpServletRequest request) {
     return error(HttpStatus.CONFLICT, e.getMessage(), request, null);
   }
 

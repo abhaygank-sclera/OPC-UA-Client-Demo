@@ -92,7 +92,8 @@ public class SensorRegistry {
   /**
    * Replaces the sensors discovery chose; the on-demand ones stay. Publishes a
    * {@link SensorsChangedEvent} only if a sensor was added, removed or changed, so periodic rescans
-   * that find nothing new cost no subscription or UI work.
+   * that find nothing new cost no subscription or UI work. A sensor whose onboarding attributes alone
+   * changed (see {@link SensorDefinition}) is stored as found, but does not count as changed.
    */
   public synchronized Diff replaceAll(Collection<SensorDefinition> newSensors, String trigger) {
     Map<String, SensorDefinition> next = new LinkedHashMap<>();
@@ -155,7 +156,7 @@ public class SensorRegistry {
       SensorDefinition known = current.get(id);
       if (known == null) {
         added.add(id);
-      } else if (!known.equals(definition)) {
+      } else if (known.differsInUse(definition)) {
         changed.add(id);
       }
     });

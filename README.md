@@ -19,6 +19,7 @@ opcua-demo/
 ├── pom.xml                  parent (Java 21, Spring Boot 3.5, Milo 1.1.8)
 ├── demo-server/             OPC UA simulator (plain Spring Boot app, no web)
 ├── opcua-client/            the client: connection, discovery, subscription, handlers, REST/SSE, UI
+├── mock-vdms/               a stand-in VDMS: MySQL tables, dashboard (own parent: Spring Boot 3.2.2; see its README)
 ├── docs/AUTO-DISCOVERY.md   how added/removed nodes are picked up at runtime
 ├── docs/HOW-IT-WORKS.md     the runtime logic: connection, discovery, NodeId changes, devices, filtering
 ├── docs/DEVICE-DETECTION.md what the standards say about devices, and how the client detects them
@@ -37,7 +38,7 @@ opcua-demo/
 Prerequisites: **JDK 21**. Maven is provided by the wrapper.
 
 ```bash
-./mvnw clean verify          # builds both modules, runs unit + integration tests (~3 min)
+./mvnw clean verify          # builds the three modules, runs unit + integration tests (~3 min)
                              # Windows: mvnw.cmd clean verify
 
 # terminal 1 - demo server on opc.tcp://0.0.0.0:4840/demo
@@ -119,14 +120,19 @@ configuration and server internals:
 * the filter also finds parts: their parents open on the way to them. The page follows the
   system's light or dark setting.
 
-**Docker** (client on port 8080, server on 4840):
+**Docker** (the client only, on port 8080):
 
 ```bash
 docker compose up --build
 CLIENT_PROFILE=secure docker compose up --build      # Basic256Sha256 + SignAndEncrypt + opcuser
 ```
 
-`./security` and `./data` are mounted into the containers, so certificates and trust decisions
+Docker Compose runs only the client. Set `OPCUA_ENDPOINT_URL` in `.env` to the server to use, such
+as Prosys. Without it, the client connects to the demo server on this machine
+(`opc.tcp://host.docker.internal:4840/demo`): start that first with `java -jar`, as in terminal 1
+above.
+
+`./security` and `./data` are mounted into the container, so certificates and trust decisions
 survive restarts. In secure mode the first start fails until the server certificate is trusted.
 The web page asks you to trust it (**Certificate validation** prompt, or **Server → Certificates…**),
 and the running client connects at once (section 6). For a throw-away demo you can instead start
@@ -786,6 +792,11 @@ All JSON. NodeIds in paths must be **URL-encoded**
 | DELETE | `/api/certificates/rejected/{thumbprint}` | delete a rejected certificate (the next attempt to that server rejects it again) |
 | GET | `/api/stream` | SSE: `snapshot`, `reading`, `connection` (also after every failed connection attempt), `sensors` (only when the set changed: `added`, `removed`, `changed`, `trigger`), `log`, `keepalive` (every 15 s) |
 | GET | `/api/handlers` | the per-sensor handlers (section 12): target, header names, matched sensors, sent, dropped, buffered, failed attempts, last success and error |
+| POST | `/api/vdms/connection` | VDMS links the client to one of its configurations (`opcua_configuration`): `configurationId`, `vdmsId`, `endpointUrl`, `securityPolicyUri`, `messageSecurityMode`, `userTokenType` (Anonymous or UserName), `username`, `password`, `dataUrl`. Connects; the same server and settings do not reconnect. Held in memory only |
+| GET | `/api/vdms/connection` | health for VDMS's `is_connected`: the linked `configurationId` (null after a restart: VDMS pushes again), session state, active points, the `vdms` handler's counters |
+| DELETE | `/api/vdms/connection?configurationId=` | end the link and disconnect; an unknown configuration counts as success |
+| GET | `/api/vdms/assets` | onboarding data: assets (devices, or the parent node of points without one) with their points, each with `nodeId`, `namespaceUri`, `browsePath`, `name` and the edge schema's `node_info` (AccessLevel as a number, EventNotifier as a Boolean, BrowseName without the namespace index, the device nameplate as `deviceInfo`) |
+| PUT | `/api/vdms/points` | the active points: `{"configurationId": "...", "nodeIds": [...]}`. Their readings, and only theirs, are POSTed to `dataUrl` by a handler named `vdms` with headers `X-Configuration-Id` and `X-Vdms-Id` (batches as in section 12; the current values first). 409 if not linked to that configuration |
 | GET | `/actuator/health`, `/actuator/metrics/...` | see section 9 |
 
 Errors use one format, with the OPC UA StatusCode when there is one:

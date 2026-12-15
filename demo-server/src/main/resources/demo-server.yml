@@ -12,7 +12,7 @@ demo:
   port: 4840
   path: /demo
   # Hostnames advertised in GetEndpoints. Empty = machine hostname + localhost.
-  # In docker-compose this is set to the service name via DEMO_HOSTNAMES.
+  # Set with DEMO_HOSTNAMES, e.g. when it runs in a container under another name.
   hostnames: []
   security-dir: ./security/server
   keystore-password: password

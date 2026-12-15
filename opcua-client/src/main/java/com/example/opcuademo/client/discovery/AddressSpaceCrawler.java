@@ -5,6 +5,7 @@ import com.example.opcuademo.client.connection.ConnectionFailureHints;
 import com.example.opcuademo.client.connection.NodeIdMapper;
 import com.example.opcuademo.client.model.EngineeringUnitsInfo;
 import com.example.opcuademo.client.model.EuRange;
+import com.example.opcuademo.client.model.MethodArgument;
 import com.example.opcuademo.client.model.NodeSummary;
 import com.example.opcuademo.client.model.SensorDefinition;
 import com.example.opcuademo.client.model.ValueKind;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import org.eclipse.milo.opcua.sdk.client.OpcUaClient;
 import org.eclipse.milo.opcua.sdk.core.AccessLevel;
@@ -42,8 +44,10 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText;
 import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId;
 import org.eclipse.milo.opcua.stack.core.types.builtin.QualifiedName;
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UByte;
+import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger;
 import org.eclipse.milo.opcua.stack.core.types.enumerated.NodeClass;
 import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn;
+import org.eclipse.milo.opcua.stack.core.types.structured.Argument;
 import org.eclipse.milo.opcua.stack.core.types.structured.BrowseDescription;
 import org.eclipse.milo.opcua.stack.core.types.structured.EUInformation;
 import org.eclipse.milo.opcua.stack.core.types.structured.Range;
@@ -56,7 +60,9 @@ import org.slf4j.LoggerFactory;
 /**
  * One discovery run: a breadth-first crawl of the address space that records every node it reaches
  * (any NodeClass), followed by batched attribute and property reads of its Variables and the
- * detection rules that decide which Variables are monitored. Not thread-safe; create one per run.
+ * detection rules that decide which Variables are monitored. A last read pass adds onboarding
+ * attributes of Variables, Objects and Methods, which nothing in discovery depends on. Not
+ * thread-safe; create one per run.
  *
  * <p>Breadth-first order makes the first recorded path of every node its shortest path. A visited
  * set of NodeIds guarantees each node is browsed once, so reference cycles terminate and duplicate
@@ -115,6 +121,11 @@ final class AddressSpaceCrawler {
     UByte userAccessLevel;
     EngineeringUnitsInfo engineeringUnits;
     EuRange euRange;
+    // onboarding attributes, see readOnboardingAttributes
+    List<Long> arrayDimensions;
+    Double minimumSamplingInterval;
+    Boolean historizing;
+    EuRange instrumentRange;
 
     Candidate(NodeId nodeId, String key, String browseName, NodeId typeDefinition) {
       this.nodeId = nodeId;
@@ -123,6 +134,16 @@ final class AddressSpaceCrawler {
       this.typeDefinition = typeDefinition;
     }
   }
+
+  /** Onboarding attributes of an Object or a Method, see readOnboardingAttributes. */
+  private static final class NodeExtras {
+    String description;
+    List<String> eventNotifier;
+    List<MethodArgument> inputArguments = List.of();
+    List<MethodArgument> outputArguments = List.of();
+  }
+
+  private static final Set<String> ARGUMENT_PROPERTIES = Set.of("InputArguments", "OutputArguments");
 
   private final OpcUaClient client;
   private final OpcUaClientProperties.Discovery config;
@@ -137,6 +158,9 @@ final class AddressSpaceCrawler {
   private final Stats stats = new Stats();
   private final Map<String, Candidate> candidates = new LinkedHashMap<>();
   private final Map<String, NodeEntry> nodes = new LinkedHashMap<>();
+  /** InputArguments and OutputArguments properties by the key of their parent (a Method). */
+  private final Map<String, Map<String, NodeId>> argumentProperties = new HashMap<>();
+  private final Map<String, NodeExtras> extras = new HashMap<>();
   private Map<String, List<String>> interfaces = Map.of();
 
   /**
@@ -194,6 +218,7 @@ final class AddressSpaceCrawler {
     }
     readVariableAttributes();
     readEngineeringProperties();
+    readOnboardingAttributes();
     List<SensorDefinition> sensors = classify();
     return new Result(sensors, candidates.size(), nodeSummaries(), stats);
   }
@@ -260,6 +285,8 @@ final class AddressSpaceCrawler {
     if (NodeIds.HasProperty.equals(reference.getReferenceTypeId())) {
       if (parent.candidate() != null) {
         parent.candidate().properties.put(name, child);
+      } else if (ARGUMENT_PROPERTIES.contains(name)) {
+        argumentProperties.computeIfAbsent(parent.key(), k -> new HashMap<>()).put(name, child);
       }
       record(key, reference, parent, parent.path() + "/" + name);
       return;
@@ -358,6 +385,8 @@ final class AddressSpaceCrawler {
         id -> id == null || id.isNull() ? null : names.getOrDefault(id, WellKnownNodes.name(id));
     List<NodeSummary> list = new ArrayList<>(nodes.size());
     for (NodeEntry e : nodes.values()) {
+      NodeExtras extra = extras.get(e.key());
+      Candidate candidate = candidates.get(e.key());
       list.add(new NodeSummary(
           e.key(),
           e.browseName(),
@@ -371,7 +400,11 @@ final class AddressSpaceCrawler {
           e.typeDefinition() == null || e.typeDefinition().isNull()
               ? null
               : NodeIdMapper.toExpandedString(e.typeDefinition(), namespaceTable),
-          interfaces.getOrDefault(e.key(), List.of())));
+          interfaces.getOrDefault(e.key(), List.of()),
+          extra != null ? extra.description : candidate != null ? candidate.description : null,
+          extra == null ? null : extra.eventNotifier,
+          extra == null ? List.of() : extra.inputArguments,
+          extra == null ? List.of() : extra.outputArguments));
     }
     return list;
   }
@@ -584,6 +617,134 @@ final class AddressSpaceCrawler {
     }
   }
 
+  /**
+   * Attributes and properties that describe nodes to an application that stores them (onboarding)
+   * and that discovery itself does not use: ArrayDimensions, MinimumSamplingInterval, Historizing
+   * and the InstrumentRange property of Variables; Description and EventNotifier of Objects;
+   * Description and the InputArguments and OutputArguments properties of Methods. Read after
+   * everything discovery needs, in a pass of their own: if it fails, they stay empty for this run
+   * and nothing else changes.
+   */
+  private void readOnboardingAttributes() {
+    List<ReadValueId> ids = new ArrayList<>();
+    List<Consumer<DataValue>> results = new ArrayList<>();
+    for (Candidate c : candidates.values()) {
+      read(ids, results, c.nodeId, AttributeId.ArrayDimensions,
+          v -> c.arrayDimensions = dimensions(valueAs(v, UInteger[].class)));
+      read(ids, results, c.nodeId, AttributeId.MinimumSamplingInterval,
+          v -> c.minimumSamplingInterval = valueAs(v, Double.class));
+      read(ids, results, c.nodeId, AttributeId.Historizing, v -> c.historizing = valueAs(v, Boolean.class));
+      NodeId instrumentRange = c.properties.get("InstrumentRange");
+      if (instrumentRange != null) {
+        read(ids, results, instrumentRange, AttributeId.Value,
+            v -> c.instrumentRange = decode(v) instanceof Range r ? new EuRange(r.getLow(), r.getHigh()) : null);
+      }
+    }
+    for (NodeEntry e : nodes.values()) {
+      if (e.nodeClass() != NodeClass.Object && e.nodeClass() != NodeClass.Method) {
+        continue;
+      }
+      NodeId id;
+      try {
+        id = NodeIdMapper.toNodeId(e.key(), namespaceTable);
+      } catch (IllegalArgumentException ex) {
+        continue;
+      }
+      NodeExtras extra = extras.computeIfAbsent(e.key(), k -> new NodeExtras());
+      read(ids, results, id, AttributeId.Description, v -> extra.description = text(v, null));
+      if (e.nodeClass() == NodeClass.Object) {
+        read(ids, results, id, AttributeId.EventNotifier, v -> {
+          UByte notifier = valueAs(v, UByte.class);
+          extra.eventNotifier = notifier == null
+              ? null
+              : NodeAttributeReader.flags(notifier.intValue(), NodeAttributeReader.EVENT_NOTIFIER_BITS);
+        });
+      } else {
+        Map<String, NodeId> properties = argumentProperties.getOrDefault(e.key(), Map.of());
+        NodeId input = properties.get("InputArguments");
+        NodeId output = properties.get("OutputArguments");
+        if (input != null) {
+          read(ids, results, input, AttributeId.Value, v -> extra.inputArguments = arguments(v));
+        }
+        if (output != null) {
+          read(ids, results, output, AttributeId.Value, v -> extra.outputArguments = arguments(v));
+        }
+      }
+    }
+    if (ids.isEmpty()) {
+      return;
+    }
+    List<DataValue> values;
+    try {
+      values = readAll(ids);
+    } catch (UaException e) {
+      String message = "Onboarding attributes (" + ids.size() + " reads) could not be read and are left empty "
+          + "this run: " + e.getMessage();
+      stats.errors.add(message);
+      log.warn(message);
+      return;
+    }
+    for (int i = 0; i < ids.size(); i++) {
+      try {
+        results.get(i).accept(values.get(i));
+      } catch (RuntimeException e) {
+        log.debug("Onboarding attribute {} of {} not kept: {}", ids.get(i).getAttributeId(), ids.get(i).getNodeId(), e.toString());
+      }
+    }
+  }
+
+  private static void read(List<ReadValueId> ids, List<Consumer<DataValue>> results, NodeId node, AttributeId attribute,
+      Consumer<DataValue> result) {
+    ids.add(new ReadValueId(node, attribute.uid(), null, QualifiedName.NULL_VALUE));
+    results.add(result);
+  }
+
+  /** The arguments in the value of an InputArguments or OutputArguments property. */
+  private List<MethodArgument> arguments(DataValue value) {
+    if (value == null || value.statusCode().isBad() || value.value().value() == null) {
+      return List.of();
+    }
+    Object raw = value.value().value();
+    List<MethodArgument> list = new ArrayList<>();
+    for (Object item : raw instanceof Object[] array ? array : new Object[] {raw}) {
+      Object decoded = item instanceof ExtensionObject xo ? decode(xo) : item;
+      if (decoded instanceof Argument argument) {
+        list.add(argument(argument, dataTypes, namespaceTable));
+      }
+    }
+    return list;
+  }
+
+  static MethodArgument argument(Argument argument, DataTypeTree dataTypes, NamespaceTable namespaces) {
+    NodeId type = argument.getDataType();
+    String typeId = null;
+    if (type != null && type.isNotNull()) {
+      try {
+        typeId = NodeIdMapper.toExpandedString(type, namespaces);
+      } catch (IllegalArgumentException e) {
+        typeId = type.toParseableString();
+      }
+    }
+    return new MethodArgument(
+        argument.getName(),
+        type == null || type.isNull() ? null : dataTypeName(dataTypes, type),
+        typeId,
+        argument.getValueRank(),
+        dimensions(argument.getArrayDimensions()),
+        argument.getDescription() == null ? null : argument.getDescription().text());
+  }
+
+  static List<Long> dimensions(UInteger[] dimensions) {
+    if (dimensions == null) {
+      return null;
+    }
+    List<Long> list = new ArrayList<>(dimensions.length);
+    for (UInteger d : dimensions) {
+      list.add(d == null ? null : d.longValue());
+    }
+    return list;
+  }
+
   private List<DataValue> readAll(List<ReadValueId> ids) throws UaException {
     List<DataValue> values = new ArrayList<>(ids.size());
     for (int from = 0; from < ids.size(); from += config.readBatchSize()) {
@@ -601,15 +762,16 @@ final class AddressSpaceCrawler {
       return null;
     }
     Object raw = value.value().value();
-    if (raw instanceof ExtensionObject xo) {
-      try {
-        return xo.decode(client.getStaticEncodingContext());
-      } catch (RuntimeException e) {
-        log.debug("Cannot decode ExtensionObject: {}", e.getMessage());
-        return null;
-      }
+    return raw instanceof ExtensionObject xo ? decode(xo) : raw;
+  }
+
+  private Object decode(ExtensionObject xo) {
+    try {
+      return xo.decode(client.getStaticEncodingContext());
+    } catch (RuntimeException e) {
+      log.debug("Cannot decode ExtensionObject: {}", e.getMessage());
+      return null;
     }
-    return raw;
   }
 
   private static String text(DataValue value, String fallback) {
@@ -675,7 +837,15 @@ final class AddressSpaceCrawler {
               access.stream().map(Enum::name).toList(),
               c.description,
               detection.get().rule(),
-              detection.get().reason());
+              detection.get().reason(),
+              c.valueRank,
+              c.arrayDimensions,
+              c.userAccessLevel == null
+                  ? null
+                  : AccessLevel.fromValue(c.userAccessLevel).stream().map(Enum::name).toList(),
+              c.minimumSamplingInterval,
+              c.historizing,
+              c.instrumentRange);
       log.debug("Sensor: {} {} -> {}", sensor.paths(), sensor.nodeId(), sensor.detectionReason());
       sensors.add(sensor);
     }

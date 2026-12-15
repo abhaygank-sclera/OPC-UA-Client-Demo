@@ -2,14 +2,46 @@ package com.example.opcuademo.client.discovery;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint;
+
+import com.example.opcuademo.client.model.MethodArgument;
 import com.example.opcuademo.client.model.ValueKind;
+import java.util.List;
+import org.eclipse.milo.opcua.stack.core.NamespaceTable;
 import org.eclipse.milo.opcua.stack.core.NodeIds;
 import org.eclipse.milo.opcua.stack.core.OpcUaDataType;
+import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText;
 import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId;
+import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger;
 import org.eclipse.milo.opcua.stack.core.types.enumerated.NodeClass;
+import org.eclipse.milo.opcua.stack.core.types.structured.Argument;
 import org.junit.jupiter.api.Test;
 
 class AddressSpaceCrawlerTest {
+
+  @Test
+  void aMethodArgumentKeepsItsNameTypeShapeAndDescription() {
+    NamespaceTable namespaces = new NamespaceTable();
+    Argument setpoint = new Argument("Setpoint", NodeIds.Double, -1, null, LocalizedText.english("New setpoint in °C"));
+    Argument table = new Argument("Table", NodeIds.Int32, 2, new UInteger[] {uint(3), uint(0)}, null);
+
+    assertThat(AddressSpaceCrawler.argument(setpoint, null, namespaces))
+        .isEqualTo(new MethodArgument("Setpoint", "Double", "i=11", -1, null, "New setpoint in °C"));
+    assertThat(AddressSpaceCrawler.argument(table, null, namespaces))
+        .isEqualTo(new MethodArgument("Table", "Int32", "i=6", 2, List.of(3L, 0L), null));
+  }
+
+  /** A vendor DataType in a namespace the session does not know: named by its NodeId, not dropped. */
+  @Test
+  void aMethodArgumentOfAnUnknownNamespaceKeepsItsNodeId() {
+    Argument vendor = new Argument("Mode", new NodeId(5, 3001), -1, null, null);
+
+    MethodArgument argument = AddressSpaceCrawler.argument(vendor, null, new NamespaceTable());
+
+    assertThat(argument.dataTypeId()).isEqualTo("ns=5;i=3001");
+    assertThat(argument.dataType()).isEqualTo("ns=5;i=3001");
+    assertThat(AddressSpaceCrawler.dimensions(null)).isNull();
+  }
 
   /**
    * DI's Identification folder Organizes the nameplate properties of its device; reached that way

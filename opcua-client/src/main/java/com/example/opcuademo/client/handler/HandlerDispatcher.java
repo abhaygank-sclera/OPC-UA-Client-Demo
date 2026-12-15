@@ -291,6 +291,14 @@ public class HandlerDispatcher implements SmartLifecycle {
     }
   }
 
+  /**
+   * The latest reading of every sensor the handler matches: the snapshot a handler registered at
+   * runtime resends after its target was unreachable (see {@link HttpForwardHandler}).
+   */
+  public List<ForwardedReading> latestReadings(String handlerName) {
+    return snapshot(handlerName);
+  }
+
   /** The latest reading of every sensor the handler matches. */
   private List<ForwardedReading> snapshot(String handlerName) {
     String server = connection.getTarget().endpointUrl();

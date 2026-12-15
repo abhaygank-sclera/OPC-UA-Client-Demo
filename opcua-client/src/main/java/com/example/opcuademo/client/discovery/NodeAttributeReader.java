@@ -63,7 +63,7 @@ public class NodeAttributeReader {
     "CurrentRead", "CurrentWrite", "HistoryRead", "HistoryWrite", "SemanticChange", "StatusWrite", "TimestampWrite",
     null, "NonatomicRead", "NonatomicWrite", "WriteFullArrayOnly", "NoSubDataTypes", "NonVolatile", "Constant"
   };
-  private static final String[] EVENT_NOTIFIER_BITS = {"SubscribeToEvents", null, "HistoryRead", "HistoryWrite"};
+  static final String[] EVENT_NOTIFIER_BITS = {"SubscribeToEvents", null, "HistoryRead", "HistoryWrite"};
   private static final String[] ACCESS_RESTRICTION_BITS = {
     "SigningRequired", "EncryptionRequired", "SessionRequired", "ApplyRestrictionsToBrowse"
   };

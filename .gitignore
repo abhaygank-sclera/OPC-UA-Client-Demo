@@ -8,6 +8,9 @@ data/
 # machine-specific docker compose overrides
 .env
 
+# Word documents generated into docs/ (and Word's lock files); the Markdown docs stay tracked
+docs/*.docx
+
 # IDE / OS
 .idea/
 *.iml

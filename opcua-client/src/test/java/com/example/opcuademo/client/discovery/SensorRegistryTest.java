@@ -51,6 +51,29 @@ class SensorRegistryTest {
     assertThat(published).as("no subscription or UI work for a rescan that found nothing new").isEmpty();
   }
 
+  /**
+   * A discovery cache from before onboarding attributes were read has none; the first rescan that
+   * reads them must not count every sensor as changed.
+   */
+  @Test
+  void onboardingAttributesAloneAreStoredButNotPublished() {
+    SensorDefinition cached = sensor("A", "Objects/A");
+    registry.replaceAll(List.of(cached), "cache");
+    published.clear();
+    SensorDefinition read = new SensorDefinition(cached.nodeId(), cached.browseName(), cached.displayName(),
+        cached.paths(), cached.dataType(), cached.dataTypeId(), cached.valueKind(), cached.typeDefinition(),
+        cached.typeDefinitionId(), cached.engineeringUnits(), cached.euRange(), cached.accessLevel(),
+        cached.description(), cached.detectionRule(), cached.detectionReason(),
+        -1, null, List.of("CurrentRead"), 100.0, false, null);
+
+    SensorRegistry.Diff diff = registry.replaceAll(List.of(read), "rescan");
+
+    assertThat(diff.isEmpty()).isTrue();
+    assertThat(published).isEmpty();
+    assertThat(registry.get(read.nodeId())).as("kept as found").hasValueSatisfying(s ->
+        assertThat(s.minimumSamplingInterval()).isEqualTo(100.0));
+  }
+
   @Test
   void onDemandVariablesAreMonitoredWhileSomeoneNeedsThemAndSurviveRescans() {
     SensorDefinition a = sensor("A", "Objects/A");

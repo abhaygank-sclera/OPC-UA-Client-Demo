@@ -19,9 +19,11 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId;
  *       typical for gateways that expose plain BaseDataVariables with metadata.
  *   <li><b>Name heuristic</b> (optional, off by default): numeric or boolean DataType, readable, and
  *       the name matches a configurable pattern.
- *   <li><b>Any variable</b> (optional, off by default): every readable Variable, whatever its name,
- *       type or DataType. Used when everything a server exposes should be shown, e.g. a simulator
- *       whose variables carry no metadata at all.
+ *   <li><b>Any variable</b> (on by default, {@code opcua.discovery.include-all-variables}): every
+ *       readable Variable, whatever its name, type or DataType. Used when everything a server exposes
+ *       should be shown, e.g. a simulator whose variables carry no metadata at all. With it on, rules
+ *       1 and 2 still record why a Variable is a measurement, and also select measurements the user
+ *       may not read.
  * </ol>
  *
  * Pure logic without I/O, so it is unit tested directly.

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mock VDMS · OPC UA setup</title>
+<style>
+  :root { --ink:#17191c; --muted:#6d6f73; --rule:#e0ded7; --bg:#f4f4f1; --card:#fbfbf9; --accent:#a85f16; --good:#2c7a4b; --bad:#a8342a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+  header { padding: 18px 28px; border-bottom: 2px solid var(--ink); display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 20px; }
+  header .sub { color: var(--muted); }
+  main { padding: 20px 28px 60px; display: grid; gap: 20px; max-width: 1400px; }
+  section { background: var(--card); border: 1px solid var(--rule); padding: 16px 18px; }
+  h2 { margin: 0 0 12px; font-size: 16px; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; align-items: end; }
+  label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  input, select, button { font: inherit; padding: 6px 8px; border: 1px solid #c9c6bd; background: #fff; }
+  button { cursor: pointer; background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.ghost { background: #fff; color: var(--ink); }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 500; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .lamp { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--bad); margin-right: 6px; }
+  .lamp.on { background: var(--good); }
+  .good { color: var(--good); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  .asset { border: 1px solid var(--rule); margin-top: 12px; }
+  .asset > .head { display: flex; gap: 12px; align-items: baseline; padding: 8px 10px; background: #eeeeea; flex-wrap: wrap; }
+  .asset > .head b { font-size: 15px; }
+  .nameplate { color: var(--muted); font-size: 12px; }
+  #msg { white-space: pre-wrap; color: var(--accent); min-height: 1.5em; }
+  .inactive td { opacity: .45; }
+  code { font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mock VDMS · OPC UA setup</h1>
+  <span class="sub">opcua_configuration → opcua_asset → opcua_asset_attributes, in MySQL. Values refresh every 2 s.</span>
+  <a href="/" style="margin-left:auto;color:var(--accent);font-weight:600">← Dashboard</a>
+</header>
+<main>
+  <section>
+    <h2>Add an OPC UA server (opcua_configuration)</h2>
+    <form id="add">
+      <label>Name <input name="name" value="Prosys Simulation Server"></label>
+      <label>Endpoint URL <input name="endpoint_url" value="opc.tcp://ABHAYGAN-K:53530/OPCUA/SimulationServer" required></label>
+      <label>Security policy URI
+        <select name="security_policy_uri">
+          <option>http://opcfoundation.org/UA/SecurityPolicy#None</option>
+          <option>http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256</option>
+          <option>http://opcfoundation.org/UA/SecurityPolicy#Aes128_Sha256_RsaOaep</option>
+          <option>http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss</option>
+        </select></label>
+      <label>Message security mode
+        <select name="message_security_mode"><option>None</option><option>Sign</option><option>SignAndEncrypt</option></select></label>
+      <label>User token type
+        <select name="user_token_type"><option>Anonymous</option><option>UserName</option></select></label>
+      <label>Username <input name="username"></label>
+      <label>Password <input name="password" type="password"></label>
+      <button type="submit">Save and connect</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Configurations</h2>
+    <table>
+      <thead><tr><th>Connected</th><th>Name</th><th>Endpoint</th><th>Security</th><th>Token</th><th></th></tr></thead>
+      <tbody id="configs"></tbody>
+    </table>
+    <div id="msg"></div>
+  </section>
+
+  <section>
+    <h2 id="assetsTitle">Assets and points</h2>
+    <div id="assets" class="muted">Pick a configuration and press Onboard.</div>
+  </section>
+</main>
+
+<script>
+let selected = null;
+const msg = t => document.getElementById('msg').textContent = t || '';
+const esc = s => s == null ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const time = ms => ms == null ? '' : new Date(Number(ms)).toLocaleTimeString();
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!r.ok) throw new Error((data && data.error) || r.status + ' ' + r.statusText);
+  return data;
+}
+
+document.getElementById('add').addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  try { const r = await api('POST', '/api/opcua/configurations', body); selected = r.configuration_id; msg(r.message); }
+  catch (err) { msg(err.message); }
+  loadConfigs();
+});
+
+async function act(kind, id) {
+  try {
+    if (kind === 'delete') { if (!confirm('Delete this configuration and its rows?')) return; await api('DELETE', '/api/opcua/configurations/' + id); if (selected === id) selected = null; msg('Deleted'); }
+    else { msg(kind === 'onboard' ? 'Onboarding… (reads every device nameplate)' : 'Pushing…'); const r = await api('POST', `/api/opcua/configurations/${id}/${kind}`); selected = id; msg(r.message); }
+  } catch (err) { msg(err.message); }
+  loadConfigs(); loadAssets();
+}
+
+async function loadConfigs() {
+  const data = await api('GET', '/api/opcua/configurations');
+  if (!selected) selected = data.current || (data.configurations[0] && data.configurations[0].id);
+  document.getElementById('configs').innerHTML = data.configurations.map(c => `
+    <tr style="${c.id === selected ? 'background:#f2e6d6' : ''}">
+      <td><span class="lamp ${c.is_connected ? 'on' : ''}"></span>${c.is_connected ? 'yes' : 'no'}</td>
+      <td><a href="#" onclick="selected='${c.id}';loadConfigs();loadAssets();return false">${esc(c.name)}</a>${c.id === data.current ? ' <span class="muted">(current)</span>' : ''}</td>
+      <td><code>${esc(c.endpoint_url)}</code></td>
+      <td>${esc(c.security_policy_uri.split('#')[1])} / ${esc(c.message_security_mode)}</td>
+      <td>${esc(c.user_token_type)}${c.username ? ' (' + esc(c.username) + ')' : ''}</td>
+      <td><button onclick="act('onboard','${c.id}')">Onboard</button>
+          <button class="ghost" onclick="act('push','${c.id}')">Push</button>
+          <button class="ghost" onclick="act('delete','${c.id}')">Delete</button></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="muted">None yet.</td></tr>';
+}
+
+async function setActive(kind, id, on) {
+  try { const r = await api('PUT', `/api/opcua/${kind}/${id}/active`, { is_active: on }); msg(r.message); } catch (err) { msg(err.message); }
+  loadAssets();
+}
+
+function nameplate(info) {
+  const d = info && info.deviceInfo;
+  if (!d) return '';
+  return Object.entries(d).map(([k, v]) => `${k}: ${esc(v)}`).join(' · ');
+}
+
+async function loadAssets() {
+  const box = document.getElementById('assets');
+  if (!selected) { box.innerHTML = '<span class="muted">No configuration.</span>'; return; }
+  const assets = await api('GET', `/api/opcua/configurations/${selected}/assets`);
+  const points = assets.reduce((n, a) => n + a.points.length, 0);
+  document.getElementById('assetsTitle').textContent = `Assets and points (${assets.length} assets, ${points} points)`;
+  if (!assets.length) { box.innerHTML = '<span class="muted">Nothing onboarded yet: press Onboard.</span>'; return; }
+  box.innerHTML = assets.map(a => `
+    <div class="asset">
+      <div class="head">
+        <label style="display:inline"><input type="checkbox" ${a.is_active ? 'checked' : ''} onchange="setActive('assets','${a.id}',this.checked)"></label>
+        <b>${esc(a.user_data_name || a.name)}</b>
+        <code class="muted">${esc(a.browse_path)}</code>
+        <span class="muted">${esc(a.category)}</span>
+        <span class="nameplate">${nameplate(a.node_info)}</span>
+      </div>
+      <table>
+        <thead><tr><th>Active</th><th>Point</th><th>Value</th><th>Unit</th><th>Status</th><th>Source time</th><th>Stored</th><th>Type</th></tr></thead>
+        <tbody>${a.points.map(p => `
+          <tr class="${p.is_active && a.is_active ? '' : 'inactive'}">
+            <td><input type="checkbox" ${p.is_active ? 'checked' : ''} onchange="setActive('attributes','${p.id}',this.checked)"></td>
+            <td title="${esc(p.browse_path)}">${esc(p.display_name || p.name)}</td>
+            <td class="num">${esc(p.value && p.value.length > 60 ? p.value.slice(0, 60) + '…' : p.value)}</td>
+            <td>${esc(p.unit)}</td>
+            <td class="${(p.status_code || '').startsWith('Good') ? 'good' : p.status_code ? 'bad' : ''}">${esc(p.status_code)}</td>
+            <td class="num">${time(p.source_timestamp)}</td>
+            <td class="num">${time(p.timestamp)}</td>
+            <td class="muted">${esc(p.data_type)}</td>
+          </tr>`).join('')}</tbody>
+      </table>
+    </div>`).join('');
+}
+
+loadConfigs().then(loadAssets).catch(err => msg(err.message));
+setInterval(() => { loadConfigs().catch(() => {}); loadAssets().catch(() => {}); }, 2000);
+</script>
+</body>
+</html>

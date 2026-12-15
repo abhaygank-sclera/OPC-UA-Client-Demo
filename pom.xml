@@ -21,6 +21,9 @@
   <modules>
     <module>demo-server</module>
     <module>opcua-client</module>
+    <!-- Built with the others but does not inherit from this pom: it keeps its own parent,
+         Spring Boot 3.2.2, the version whose libraries are in the local Maven cache. -->
+    <module>mock-vdms</module>
   </modules>
 
   <properties>

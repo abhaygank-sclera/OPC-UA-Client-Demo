@@ -1,0 +1,27 @@
+# MySQL for the mock VDMS, and phpMyAdmin to look at it (http://127.0.0.1:8081, root / vdms).
+# Both images are already on this machine.
+#   docker compose up -d
+services:
+  mysql:
+    image: mysql:latest
+    container_name: mock-vdms-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: vdms
+      MYSQL_DATABASE: vdms
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin:latest
+    container_name: mock-vdms-phpmyadmin
+    environment:
+      PMA_HOST: mysql
+    ports:
+      - "8081:80"
+    depends_on:
+      - mysql
+
+volumes:
+  mysql-data: {}
