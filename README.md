@@ -1,8 +1,9 @@
 # OPC UA Sensor Client (Spring Boot + Eclipse Milo 1.x)
 
 A demo **OPC UA client** that connects to a server, **discovers every node of the address space**
-(all NodeClasses, with their attributes and references), **subscribes to every readable
-variable** it finds and serves it all through a **REST API**, **Server-Sent Events** and a
+(all NodeClasses, with their attributes and references), **monitors the readable variables you
+choose** (onboarded in VDMS; `opcua.subscription.monitor: all` subscribes to every one) and
+serves it all through a **REST API**, **Server-Sent Events** and a
 **desktop-style client UI** (address space tree, Data Access View, Attributes, References, log).
 The repository also contains a **demo OPC UA server** (simulator) with a BACnet-like address
 space. The client works unchanged against a real server such as the Prosys Simulation Server or a
@@ -119,6 +120,23 @@ configuration and server internals:
   **Read now** reads at once; click a tile for all its attributes;
 * the filter also finds parts: their parents open on the way to them. The page follows the
   system's light or dark setting.
+
+**What is monitored is chosen in VDMS.** By default (`opcua.subscription.monitor: claimed`) the
+client discovers everything but monitors only the variables someone asked for: those onboarded in
+VDMS, and a device open on the Devices page. The mock VDMS ([mock-vdms/README.md](mock-vdms/README.md),
+http://127.0.0.1:9090) is the page for it:
+
+* **A configuration is one folder** of the server the client is connected to: an Object with
+  variables directly under it (properties included; variables below a variable, such as EURange,
+  are not), however deep it is. The form's server is read from the client; "Connect & find
+  folders" reconnects the client only when the security or the user differ.
+* **Onboard variables:** the folder's variables with current value, unit, EU range, data type and
+  access. The chosen ones become active `opcua_asset_attributes`; VDMS pushes them, and the client
+  adds just those MonitoredItems to its one subscription and sends their readings to VDMS.
+* **Dials** show the values VDMS stored; a click shows the metadata, writes a writable variable
+  through the client (`POST /api/vdms/write`) or removes it from onboarding (its item is deleted).
+* Every configuration on the client's server is served at once, over its one session; one on
+  another server is Offline until the client is back there.
 
 **Docker** (the client only, on port 8080):
 
@@ -581,6 +599,7 @@ can be logged.
 | `max-monitored-items` | 10000 | Upper bound on MonitoredItems. Variables monitored on demand by a Devices page come first. Variables beyond it are discovered and listed but not monitored (`LIMIT_REACHED`). |
 | `history-size` | 500 | Readings kept per sensor in memory (`/history`). |
 | `stale-check-interval-ms` | 2000 | How often the stale check runs. The subscription is **stale** when neither data nor keep-alive arrived for `publishing interval × max keep-alive count × 2` (revised values; 20 s by default). |
+| `monitor` | `claimed` in `application.yml` (`OPCUA_SUBSCRIPTION_MONITOR`); `all` when unset | Which variables get a MonitoredItem. `all`: every variable discovery found (up to `max-monitored-items`). `claimed`: only those asked for, the variables onboarded in VDMS (its configurations' active points) and the variables of a device open on the Devices page; the others are still discovered and listed, with `monitoring.status=NOT_SELECTED`. Either way there is one subscription; items are added and deleted in it. |
 
 Every created item logs its revised sampling interval and queue size. Failed items are logged with
 their StatusCode and listed with `monitoring.status=FAILED` and `monitoring.error` in
@@ -792,11 +811,14 @@ All JSON. NodeIds in paths must be **URL-encoded**
 | DELETE | `/api/certificates/rejected/{thumbprint}` | delete a rejected certificate (the next attempt to that server rejects it again) |
 | GET | `/api/stream` | SSE: `snapshot`, `reading`, `connection` (also after every failed connection attempt), `sensors` (only when the set changed: `added`, `removed`, `changed`, `trigger`), `log`, `keepalive` (every 15 s) |
 | GET | `/api/handlers` | the per-sensor handlers (section 12): target, header names, matched sensors, sent, dropped, buffered, failed attempts, last success and error |
-| POST | `/api/vdms/connection` | VDMS links the client to one of its configurations (`opcua_configuration`): `configurationId`, `vdmsId`, `endpointUrl`, `securityPolicyUri`, `messageSecurityMode`, `userTokenType` (Anonymous or UserName), `username`, `password`, `dataUrl`. Connects; the same server and settings do not reconnect. Held in memory only |
-| GET | `/api/vdms/connection` | health for VDMS's `is_connected`: the linked `configurationId` (null after a restart: VDMS pushes again), session state, active points, the `vdms` handler's counters |
-| DELETE | `/api/vdms/connection?configurationId=` | end the link and disconnect; an unknown configuration counts as success |
-| GET | `/api/vdms/assets` | onboarding data: assets (devices, or the parent node of points without one) with their points, each with `nodeId`, `namespaceUri`, `browsePath`, `name` and the edge schema's `node_info` (AccessLevel as a number, EventNotifier as a Boolean, BrowseName without the namespace index, the device nameplate as `deviceInfo`) |
-| PUT | `/api/vdms/points` | the active points: `{"configurationId": "...", "nodeIds": [...]}`. Their readings, and only theirs, are POSTed to `dataUrl` by a handler named `vdms` with headers `X-Configuration-Id` and `X-Vdms-Id` (batches as in section 12; the current values first). 409 if not linked to that configuration |
+| POST | `/api/vdms/connection` | VDMS has the client serve one of its configurations (`opcua_configuration`: one folder of a server): `configurationId`, `vdmsId`, `endpointUrl`, `securityPolicyUri`, `messageSecurityMode`, `userTokenType` (Anonymous or UserName), `username`, `password`, `dataUrl`. Several configurations are served at once over the one connection. Connects only when the client is not connected to that server; a push never changes the session's security or sign-in. Held in memory only |
+| GET | `/api/vdms/connection` | health for VDMS's `is_connected`: the session state and the configurations served (none after a restart: VDMS pushes again), each with `onServer`, `activePoints` and its handler's counters |
+| DELETE | `/api/vdms/connection?configurationId=` | stop serving the configuration (all of them without the parameter): its handler and claim go; the connection stays. An unknown configuration counts as success |
+| GET | `/api/vdms/folders` | the folders VDMS can onboard: every Object with Variables directly under it (properties included), with `path`, `displayName`, `typeDefinition`, `device`, the number of variables and up to 4 names. `discoveredAt` is null until the first discovery run ends |
+| GET | `/api/vdms/folder?nodeId=` | one folder as an asset with its variables as points (`nodeId`, `namespaceUri`, `browsePath` (the full path, through the folder), `name`, `dataType`, `unit`, `node_info` with AccessLevel as a number) and their current `values`. 404 for an unknown node, 400 for one that is not a folder |
+| GET | `/api/vdms/assets` | onboarding data for the whole server: assets (devices, or the parent node of points without one) with their points, each with `nodeId`, `namespaceUri`, `browsePath`, `name` and the edge schema's `node_info` (AccessLevel as a number, EventNotifier as a Boolean, BrowseName without the namespace index, the device nameplate as `deviceInfo`) |
+| PUT | `/api/vdms/points` | one configuration's active points: `{"configurationId": "...", "nodeIds": [...]}`. Their readings, and only theirs, are POSTed to its `dataUrl` by a handler named `vdms:<configurationId>` with headers `X-Configuration-Id` and `X-Vdms-Id` (batches as in section 12; the current values first). The points are claimed (owner `vdms:<configurationId>`), so they are monitored in `claimed` mode, while the client is on the configuration's server. Answers `accepted`, `unknown` and `notMonitored` (NodeId → StatusCode). 409 if the configuration is not served |
+| POST | `/api/vdms/write` | `{"configurationId", "nodeId", "value"}`: write an active point of that configuration. The value (text or JSON scalar) is converted to the variable's built-in type (Boolean, integers, Float, Double, String, DateTime, LocalizedText; arrays are refused). Answers `{nodeId, dataType, value, statusCode, good}`: `good=false` with the server's StatusCode, e.g. `Bad_NotWritable`. 409 if not served, 400 for a point that is not active or a value that does not fit |
 | GET | `/actuator/health`, `/actuator/metrics/...` | see section 9 |
 
 Errors use one format, with the OPC UA StatusCode when there is one:

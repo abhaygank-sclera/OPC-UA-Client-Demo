@@ -2,12 +2,16 @@ package io.sclera.mockvdms.controllers;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.sclera.mockvdms.models.OpcuaConfiguration;
 import io.sclera.mockvdms.service.OpcuaDataIngest;
 import io.sclera.mockvdms.service.OpcuaDataIngest.Ingested;
 import io.sclera.mockvdms.service.OpcuaService;
-import io.sclera.mockvdms.service.OpcuaService.CreateConfiguration;
+import io.sclera.mockvdms.service.OpcuaService.ClientConnection;
+import io.sclera.mockvdms.service.OpcuaService.ClientSettings;
+import io.sclera.mockvdms.service.OpcuaService.ConfigurationRequest;
+import io.sclera.mockvdms.service.OpcuaService.ConfigurationView;
+import io.sclera.mockvdms.service.OpcuaService.FolderOptions;
 import io.sclera.mockvdms.service.OpcuaService.Result;
+import io.sclera.mockvdms.service.OpcuaService.Variables;
 import io.sclera.mockvdms.service.ReadingHistory;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -15,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -29,8 +34,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
-/** The mock VDMS's OPC UA API: what the page uses, and where the client sends its readings. */
+/**
+ * The mock VDMS's OPC UA API: the onboarding page ({@code index.html}) and the dashboard use it, and
+ * the client sends its readings to {@code POST /data}.
+ */
 @RestController
 @RequestMapping("/api/opcua")
 public class OpcuaController {
@@ -53,20 +62,53 @@ public class OpcuaController {
     this.json = json;
   }
 
+  // region client
+
+  /** The client's own connection, to fill in step 1 of "Add configuration". */
+  @GetMapping("/client")
+  public ClientConnection client() {
+    return service.clientConnection();
+  }
+
+  /** Step 1, "Connect & find folders": the client reconnects only when the security or the user differ. */
+  @PostMapping("/client/connect")
+  public Map<String, Object> connectClient(@RequestBody ClientSettings settings) {
+    return service.connectClient(settings);
+  }
+
+  /** Step 2: the folders with values on the client's server. */
+  @GetMapping("/folders")
+  public FolderOptions folders() {
+    return service.folders();
+  }
+
+  // endregion
+
   // region configurations
 
+  /**
+   * The configurations with status, folder and counts. {@code current} is the first Online one (the
+   * dashboard opens it), {@code client} what the client reported at the last health check.
+   */
   @GetMapping("/configurations")
   public Map<String, Object> configurations() {
-    List<OpcuaConfiguration> list = service.list();
+    List<ConfigurationView> list = service.list();
     Map<String, Object> body = new LinkedHashMap<>();
-    body.put("current", service.current());
+    body.put("current", list.stream().filter(c -> "Online".equals(c.status())).map(ConfigurationView::id)
+        .findFirst().orElse(null));
+    body.put("client", service.lastClient());
     body.put("configurations", list);
     return body;
   }
 
   @PostMapping("/configurations")
-  public Result create(@RequestBody CreateConfiguration request) {
+  public ConfigurationView create(@RequestBody ConfigurationRequest request) {
     return service.create(request);
+  }
+
+  @PutMapping("/configurations/{id}")
+  public ConfigurationView update(@PathVariable String id, @RequestBody ConfigurationRequest request) {
+    return service.update(id, request);
   }
 
   @PostMapping("/configurations/{id}/push")
@@ -74,15 +116,22 @@ public class OpcuaController {
     return service.push(id);
   }
 
-  @PostMapping("/configurations/{id}/onboard")
-  public Result onboard(@PathVariable String id) {
-    return service.onboard(id);
-  }
-
   @DeleteMapping("/configurations/{id}")
   public ResponseEntity<Void> delete(@PathVariable String id) {
     service.delete(id);
     return ResponseEntity.noContent().build();
+  }
+
+  /** The folder's variables, with current values read through the client (else the stored ones). */
+  @GetMapping("/configurations/{id}/variables")
+  public Variables variables(@PathVariable String id) {
+    return service.variables(id);
+  }
+
+  /** "Onboard N variables": {@code {"attribute_ids": [...]}}. */
+  @PostMapping("/configurations/{id}/variables/onboard")
+  public Result onboard(@PathVariable String id, @RequestBody Map<String, List<String>> body) {
+    return service.onboard(id, body.get("attribute_ids"));
   }
 
   /**
@@ -92,11 +141,12 @@ public class OpcuaController {
   @GetMapping("/configurations/{id}/assets")
   public List<Map<String, Object>> assets(@PathVariable String id) {
     Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
-    jdbc.query("SELECT id, name, user_data_name, browse_path, category, is_active, node_info "
+    jdbc.query("SELECT id, node_id, name, user_data_name, browse_path, category, is_active, node_info "
             + "FROM opcua_asset WHERE opcua_configuration_id = ? ORDER BY browse_path",
         rs -> {
           Map<String, Object> a = new LinkedHashMap<>();
           a.put("id", rs.getString("id"));
+          a.put("node_id", rs.getString("node_id"));
           a.put("name", rs.getString("name"));
           a.put("user_data_name", rs.getString("user_data_name"));
           a.put("browse_path", rs.getString("browse_path"));
@@ -108,16 +158,19 @@ public class OpcuaController {
         }, id);
     // value is cut to VALUE_PREVIEW characters (an array can be hundreds of KB); value_length says
     // whether it was. GET /attributes/{id} has the whole value.
-    jdbc.query("SELECT id, opcua_asset_id, name, display_name, browse_path, data_type, unit, "
+    jdbc.query("SELECT id, opcua_asset_id, node_id, name, display_name, browse_path, data_type, unit, "
             + "LEFT(value, " + VALUE_PREVIEW + ") AS value, CHAR_LENGTH(value) AS value_length, status_code, "
             + "source_timestamp, timestamp, is_active, "
             + "JSON_VALUE(node_info, '$.description') AS description, "
             + "JSON_VALUE(node_info, '$.euRange.low' RETURNING DOUBLE) AS eu_low, "
-            + "JSON_VALUE(node_info, '$.euRange.high' RETURNING DOUBLE) AS eu_high "
+            + "JSON_VALUE(node_info, '$.euRange.high' RETURNING DOUBLE) AS eu_high, "
+            + "COALESCE(JSON_VALUE(node_info, '$.userAccessLevel' RETURNING SIGNED), "
+            + "JSON_VALUE(node_info, '$.accessLevel' RETURNING SIGNED)) AS access_level "
             + "FROM opcua_asset_attributes WHERE opcua_configuration_id = ? ORDER BY browse_path",
         rs -> {
           Map<String, Object> p = new LinkedHashMap<>();
           p.put("id", rs.getString("id"));
+          p.put("node_id", rs.getString("node_id"));
           p.put("name", rs.getString("name"));
           p.put("display_name", rs.getString("display_name"));
           p.put("browse_path", rs.getString("browse_path"));
@@ -132,6 +185,8 @@ public class OpcuaController {
           p.put("description", rs.getString("description"));
           p.put("eu_low", rs.getObject("eu_low"));
           p.put("eu_high", rs.getObject("eu_high"));
+          // CurrentWrite (bit 1) of UserAccessLevel, else of AccessLevel
+          p.put("writable", (rs.getInt("access_level") & 2) != 0);
           Map<String, Object> asset = byId.get(rs.getString("opcua_asset_id"));
           if (asset != null) {
             @SuppressWarnings("unchecked")
@@ -204,14 +259,15 @@ public class OpcuaController {
     return service.setPointActive(id, Boolean.TRUE.equals(body.get("is_active")));
   }
 
-  @PutMapping("/assets/{id}/active")
-  public Result setAssetActive(@PathVariable String id, @RequestBody Map<String, Boolean> body) {
-    return service.setAssetActive(id, Boolean.TRUE.equals(body.get("is_active")));
+  /** "Write new value" of an onboarded variable: {@code {"value": "52.5"}}; answers the server's StatusCode. */
+  @PostMapping("/attributes/{id}/write")
+  public JsonNode write(@PathVariable String id, @RequestBody Map<String, String> body) {
+    return service.write(id, body.get("value"));
   }
 
   // endregion
 
-  /** Readings from the OPC UA client (its "vdms" handler): batches of JSON. */
+  /** Readings from the OPC UA client (its handler "vdms:<configuration id>"): batches of JSON. */
   @PostMapping("/data")
   public Ingested data(@RequestHeader("X-Configuration-Id") String configurationId, @RequestBody JsonNode batch) {
     return ingest.ingest(configurationId, batch);
@@ -229,9 +285,30 @@ public class OpcuaController {
     return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", e.getMessage()));
   }
 
+  /** The client is unreachable. */
+  @ExceptionHandler(IllegalStateException.class)
+  ResponseEntity<Map<String, String>> unavailable(IllegalStateException e) {
+    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", e.getMessage()));
+  }
+
+  /**
+   * The client refused or failed: its own message goes to the page, with its status when it is the
+   * caller's doing (400, 404, 409) or the server's (503: not connected), else 502.
+   */
   @ExceptionHandler(RestClientException.class)
   ResponseEntity<Map<String, String>> clientFailed(RestClientException e) {
-    return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "OPC UA client: " + e.getMessage()));
+    if (e instanceof RestClientResponseException r) {
+      JsonNode body = parse(r.getResponseBodyAsString());
+      String message = body == null || body.path("message").isMissingNode() ? r.getStatusText()
+          : body.path("message").asText();
+      HttpStatusCode status = r.getStatusCode();
+      boolean passOn = status.value() == 400 || status.value() == 403 || status.value() == 404
+          || status.value() == 409 || status.value() == 503;
+      return ResponseEntity.status(passOn ? status : HttpStatus.BAD_GATEWAY)
+          .body(Map.of("error", "OPC UA client: " + message));
+    }
+    return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+        .body(Map.of("error", "The OPC UA client does not answer: " + e.getMessage()));
   }
 
   // endregion

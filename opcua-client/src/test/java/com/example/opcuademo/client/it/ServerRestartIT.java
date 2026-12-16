@@ -46,6 +46,8 @@ class ServerRestartIT {
   static void properties(DynamicPropertyRegistry registry) {
     server = new DemoServerFixture("restart").start();
     registry.add("opcua.endpoint-url", server::endpointUrl);
+    // These tests expect every discovered variable to be monitored (the default is only what VDMS onboards).
+    registry.add("opcua.subscription.monitor", () -> "all");
     registry.add("opcua.security-policy", () -> "None");
     registry.add("opcua.security-mode", () -> "None");
     registry.add("opcua.identity.type", () -> "anonymous");

@@ -151,13 +151,14 @@ const assetName = (a) => a.user_data_name || a.node_info?.displayName || a.name 
 const state = {
   configs: [],
   current: null,
+  client: null,
   configId: null,
   assets: [],
   assetById: new Map(),
   pointById: new Map(),
   selected: 'overview',
   search: '',
-  scope: 'devices',
+  scope: null, // added | devices | all; chosen on the first load: added when an asset is active
   quality: 'all',
   showInactive: false,
   pointView: 'tiles',
@@ -198,11 +199,13 @@ async function poll() {
     const cfg = await api('/api/opcua/configurations');
     state.configs = cfg.configurations || [];
     state.current = cfg.current;
+    state.client = cfg.client || null;
     if (!state.configs.some((c) => c.id === state.configId)) {
       state.configId = cfg.current || state.configs[0]?.id || null;
     }
     if (state.configId) {
       setAssets(await api(`/api/opcua/configurations/${encodeURIComponent(state.configId)}/assets`));
+      if (!state.scope) setScope(added().length ? 'added' : 'devices');
       if (state.selected !== 'overview' && state.assetById.has(state.selected)) {
         state.assetHistory = await api(`/api/opcua/assets/${encodeURIComponent(state.selected)}/history?limit=60`);
       }
@@ -247,6 +250,13 @@ function assetVisible(a) {
 
 const devices = () => state.assets.filter((a) => a.category === 'device').sort((x, y) => assetName(x).localeCompare(assetName(y)));
 const others = () => state.assets.filter((a) => a.category !== 'device');
+/** The folders of the configurations (active assets), whose onboarded variables the client monitors. */
+const added = () => state.assets.filter((a) => a.is_active).sort((x, y) => assetName(x).localeCompare(assetName(y)));
+
+function setScope(scope) {
+  state.scope = scope;
+  document.querySelectorAll('[data-scope]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.scope === scope)));
+}
 
 function worst(points) {
   let level = 'good';
@@ -286,6 +296,19 @@ function currentConfig() {
   return state.configs.find((c) => c.id === state.configId) || null;
 }
 
+// The client is on another server than this configuration's (moved in its own page).
+function onOtherServer(cfg) {
+  const client = state.client;
+  return Boolean(cfg && client && cfg.other_server);
+}
+
+// Icon and label of a configuration's connection, for the pill and the KPI tile.
+function connection(cfg) {
+  if (onOtherServer(cfg)) return [icon('warning'), h('span', { text: 'Other server' })];
+  if (cfg.is_connected) return [icon('good'), h('span', { text: 'Connected' })];
+  return [icon('critical'), h('span', { text: 'Disconnected' })];
+}
+
 function renderTopbar() {
   const cfg = currentConfig();
   const select = document.getElementById('configSelect');
@@ -303,8 +326,7 @@ function renderTopbar() {
   }
   const pill = document.getElementById('connPill');
   if (!cfg) pill.replaceChildren();
-  else if (cfg.is_connected) pill.replaceChildren(icon('good'), h('span', { text: 'Connected' }));
-  else pill.replaceChildren(icon('critical'), h('span', { text: 'Disconnected' }));
+  else pill.replaceChildren(...connection(cfg));
   pill.hidden = !cfg;
   document.getElementById('endpoint').textContent = cfg ? cfg.endpoint_url : '';
 
@@ -315,11 +337,19 @@ function renderTopbar() {
     state.lastOk ? `Updated ${ago(state.lastOk)}` : 'Loading…');
 
   const banner = document.getElementById('banner');
-  banner.hidden = !state.error;
+  const elsewhere = !state.error && onOtherServer(cfg);
+  banner.hidden = !state.error && !elsewhere;
+  banner.classList.toggle('warn', elsewhere);
   if (state.error) {
     banner.replaceChildren(icon('critical'), h('span', {
       text: `The mock VDMS does not answer (${state.error}). ${state.lastOk ? 'Showing the last data received; ' : ''}retrying every 2 s.`,
     }));
+  } else if (elsewhere) {
+    banner.replaceChildren(icon('warning'), h('span', {},
+      'The OPC UA client is connected to ', h('code', { text: state.client.endpoint_url }),
+      ' instead of ', h('code', { text: cfg.endpoint_url }),
+      '. No readings arrive for this configuration until the client is back on its server. ',
+      h('a', { href: '/', text: 'Configurations' }), '.'));
   }
   document.getElementById('content').classList.toggle('refreshing', Boolean(state.error && state.lastOk));
 }
@@ -344,9 +374,10 @@ function renderKpis() {
 
   document.getElementById('kpis').replaceChildren(
     kpi('OPC UA server',
-      cfg ? [icon(cfg.is_connected ? 'good' : 'critical'), cfg.is_connected ? 'Connected' : 'Disconnected'] : 'None',
-      cfg ? cfg.name : 'Add one in Setup'),
-    kpi('Devices', formatCount(devices().length), `${formatCount(state.assets.length)} assets in total`),
+      cfg ? connection(cfg) : 'None',
+      cfg ? cfg.name : 'Add one in Configurations'),
+    kpi('Assets added', formatCount(added().length),
+      `${formatCount(devices().length)} devices · ${formatCount(state.assets.length)} assets onboarded`),
     kpi('Points monitored', formatCount(active.length),
       `${formatCount(points.length)} onboarded · ${formatCount(points.length - active.length)} paused`),
     kpi('Good quality', active.length ? `${nf(1).format(pct)}%` : '—',
@@ -375,6 +406,15 @@ function renderSidebar() {
   const rest = others().filter(assetVisible).sort((x, y) => (x.browse_path || '').localeCompare(y.browse_path || ''));
   const showRest = state.scope === 'all' || state.search.trim();
   const items = [navItem('nav:overview', 'overview', 'Overview', null, state.selected === 'overview', () => select('overview'))];
+  if (state.scope === 'added') {
+    const chosen = added().filter(assetVisible);
+    items.push(h('div', { class: 'nav-group' }, h('span', { text: 'Configured folders' }), h('span', { text: formatCount(chosen.length) })));
+    items.push(chosen.length ? chosen.map(assetNav) : h('div', { class: 'nav-empty', text: added().length ? 'No asset matches.' : 'Nothing added yet.' }));
+    const a = state.assetById.get(state.selected);
+    if (a && !a.is_active) items.push(h('div', { class: 'nav-group' }, h('span', { text: 'Selected' })), assetNav(a));
+    nav.replaceChildren(...items.flat());
+    return;
+  }
   items.push(h('div', { class: 'nav-group' }, h('span', { text: 'Devices' }), h('span', { text: formatCount(devs.length) })));
   items.push(devs.length ? devs.map(assetNav) : h('div', { class: 'nav-empty', text: state.assets.length ? 'No device matches.' : 'Nothing onboarded yet.' }));
   if (showRest) {
@@ -394,11 +434,11 @@ function renderContent() {
     return;
   }
   if (!state.configId) {
-    main.replaceChildren(h('div', { class: 'card empty' }, 'No OPC UA server is configured yet. ', h('a', { href: 'setup.html', text: 'Add one in Setup' }), '.'));
+    main.replaceChildren(h('div', { class: 'card empty' }, 'No OPC UA server is configured yet. ', h('a', { href: '/', text: 'Add one in Configurations' }), '.'));
     return;
   }
   if (!state.assets.length) {
-    main.replaceChildren(h('div', { class: 'card empty' }, 'Nothing is onboarded for this server yet. ', h('a', { href: 'setup.html', text: 'Open Setup and press Onboard' }), '.'));
+    main.replaceChildren(h('div', { class: 'card empty' }, 'No variable of this configuration is onboarded yet. ', h('a', { href: '/', text: 'Onboard variables in Configurations' }), '.'));
     return;
   }
   const a = state.assetById.get(state.selected);
@@ -407,6 +447,17 @@ function renderContent() {
 
 // ---------------------------------------------------------------- overview
 function overview() {
+  if (state.scope === 'added') {
+    const chosen = added().filter(assetVisible);
+    return [
+      h('div', { class: 'section-title' }, h('h2', { text: 'Added assets' }),
+        h('span', { class: 'muted', text: `${chosen.length} of ${added().length} · the folders of the configurations; only their onboarded variables are monitored` })),
+      chosen.length ? h('div', { class: 'device-grid' }, chosen.map(deviceCard))
+        : h('div', { class: 'card empty' }, added().length ? 'No added asset matches the filters.'
+          : ['No folder configured yet. ', h('a', { href: '/', text: 'Add a configuration' }),
+            ' and onboard its variables: only those are monitored.']),
+    ];
+  }
   const devs = devices().filter(assetVisible);
   const out = [h('div', { class: 'section-title' }, h('h2', { text: 'Devices' }),
     h('span', { class: 'muted', text: `${devs.length} of ${devices().length}` }))];
@@ -697,7 +748,7 @@ function renderDrawer() {
     ['Instrument range', rangeText(info.instrumentRange, p.unit)],
     ['Source time', timeText(p.source_timestamp)],
     ['Stored by VDMS', timeText(p.timestamp)],
-    ['Monitoring', p._active ? 'Active: readings are sent to VDMS' : 'Paused: switched off in Setup'],
+    ['Monitoring', p._active ? 'Active: readings are sent to VDMS' : 'Not onboarded: no readings are sent'],
     ['node_key', detail ? h('code', { text: detail.node_key }) : '…'],
   ].filter(([, v]) => v != null && v !== '');
   body.push(h('section', {}, h('h3', { class: 'h3', text: 'Node details' }),
@@ -907,8 +958,7 @@ function wire() {
   document.getElementById('quality').addEventListener('change', (e) => { state.quality = e.target.value; render(); });
   document.getElementById('showInactive').addEventListener('change', (e) => { state.showInactive = e.target.checked; render(); });
   document.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => {
-    state.scope = b.dataset.scope;
-    document.querySelectorAll('[data-scope]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    setScope(b.dataset.scope);
     render();
   }));
   document.getElementById('configSelect').addEventListener('change', (e) => {

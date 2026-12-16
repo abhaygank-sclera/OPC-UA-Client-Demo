@@ -89,6 +89,9 @@ opcua:
     max-monitored-items: 10000     # never monitor more than this many variables (protects client and server)
     history-size: 500
     stale-check-interval-ms: 2000
+    # claimed: monitor only the variables onboarded in VDMS (its configurations' active points) and
+    #   what an open Devices page shows. all: every variable discovery chose, as before.
+    monitor: ${OPCUA_SUBSCRIPTION_MONITOR:claimed}
   # Devices page (/devices.html, /api/devices): a device is the nearest non-folder Object above a
   # variable; folders, DI ParameterSet/MethodSet, alarms, conditions and state machines are not devices.
   devices:

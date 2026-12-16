@@ -65,7 +65,8 @@ public class VdmsOnboarding {
    * One {@code opcua_asset} row with its points.
    *
    * @param kind {@code device} when device detection found it, else {@code parent} (the parent node
-   *     of points that belong to no device); a natural default for {@code category}
+   *     of points that belong to no device), or {@code object} for a folder VDMS onboards
+   *     that is not a device; a natural default for {@code category}
    * @param nodeInfo the {@code node_info} JSON of an Object node
    */
   public record Asset(
@@ -83,12 +84,16 @@ public class VdmsOnboarding {
 
   private static final class Group {
     final String nodeId;
+    /** The device of the points, or the folder VDMS onboards: their browse paths are taken below it. */
     final DeviceRef device;
+    /** device, parent (the parent node of points outside devices), or object (a folder VDMS onboards that is not a device) */
+    final String kind;
     final List<SensorDefinition> sensors = new ArrayList<>();
 
-    Group(String nodeId, DeviceRef device) {
+    Group(String nodeId, DeviceRef device, String kind) {
       this.nodeId = nodeId;
       this.device = device;
+      this.kind = kind;
     }
   }
 
@@ -118,7 +123,7 @@ public class VdmsOnboarding {
     for (SensorDefinition sensor : sensors.all()) {
       DeviceRef device = deviceOf.get(sensor.nodeId());
       String assetId = device != null ? device.nodeId() : parentOf(sensor);
-      groups.computeIfAbsent(assetId, id -> new Group(id, device)).sensors.add(sensor);
+      groups.computeIfAbsent(assetId, id -> new Group(id, device, device != null ? "device" : "parent")).sensors.add(sensor);
     }
     List<Asset> assets = new ArrayList<>(groups.size());
     int points = 0;
@@ -130,6 +135,20 @@ public class VdmsOnboarding {
     assets.sort(Comparator.comparing(a -> a.browsePath() == null ? "" : a.browsePath()));
     ConnectionTarget target = connection.getTarget();
     return new Assets(target == null ? null : target.endpointUrl(), nodes.updatedAt(), points, List.copyOf(assets));
+  }
+
+  /**
+   * One folder VDMS onboards: an Object with the given variables (those directly under it), each
+   * with its full browse path (one that passes through the Object, when it has several).
+   *
+   * @param device whether device detection found the Object: kind {@code device}, with its nameplate
+   *     in {@code deviceInfo}; else kind {@code object}
+   */
+  public Asset assetFor(NodeSummary object, boolean device, List<SensorDefinition> variables) {
+    Group group = new Group(object.nodeId(), new DeviceRef(object.nodeId(), object.displayName(), object.path()),
+        device ? "device" : "object");
+    group.sensors.addAll(variables);
+    return asset(group);
   }
 
   private String parentOf(SensorDefinition sensor) {
@@ -159,7 +178,7 @@ public class VdmsOnboarding {
     info.put("identifierType", node == null ? null : node.identifierType());
     info.put("typeDefinition", node == null ? null : node.typeDefinitionId());
     info.put("eventNotifier", node == null ? null : eventNotifier(node.eventNotifier()));
-    if (group.device != null) {
+    if ("device".equals(group.kind)) {
       Map<String, Object> deviceInfo = deviceInfo(group.device.nodeId());
       if (!deviceInfo.isEmpty()) {
         info.put("deviceInfo", deviceInfo);
@@ -171,7 +190,7 @@ public class VdmsOnboarding {
         .sorted(Comparator.comparing(Point::browsePath))
         .toList();
     return new Asset(nodeId, nodeId == null ? null : namespaceUri(nodeId), browsePath, name,
-        group.device != null ? "device" : "parent", info, points);
+        group.kind, info, points);
   }
 
   private Map<String, Object> deviceInfo(String deviceNodeId) {

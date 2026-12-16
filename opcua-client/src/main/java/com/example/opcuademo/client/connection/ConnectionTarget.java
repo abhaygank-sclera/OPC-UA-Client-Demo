@@ -109,7 +109,12 @@ public record ConnectionTarget(
 
   /** Same server: the same endpoint URL, ignoring the case of scheme and host and a trailing slash. */
   public boolean sameServer(ConnectionTarget other) {
-    return other != null && normalized(endpointUrl).equals(normalized(other.endpointUrl));
+    return other != null && sameServer(endpointUrl, other.endpointUrl);
+  }
+
+  /** Whether two endpoint URLs name the same server: scheme and host compared without case. */
+  public static boolean sameServer(String a, String b) {
+    return a != null && b != null && normalized(a.trim()).equals(normalized(b.trim()));
   }
 
   private static String normalized(String url) {

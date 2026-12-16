@@ -6,17 +6,18 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 
 /**
- * L1 of the OPC UA edge schema: one OPC UA server connection, one session.
+ * L1 of the OPC UA edge schema: one folder of an OPC UA server, with the connection settings.
+ *
+ * <p>Mock change: the real schema has a unique key on (vdms_id, endpoint_url), one configuration
+ * per server. Here a configuration is one folder, so several share a server and the key is gone.
  *
  * <p>Mock simplification: the password is stored as typed. The real VDMS encrypts it, and
  * security_material, with {@code @Convert(MqttSecretConverter)}.
  */
 @Entity
-@Table(name = "opcua_configuration",
-    uniqueConstraints = @UniqueConstraint(name = "uk_opcua_config", columnNames = {"vdms_id", "endpoint_url"}))
+@Table(name = "opcua_configuration")
 public class OpcuaConfiguration {
 
   @Id

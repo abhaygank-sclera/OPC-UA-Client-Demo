@@ -65,6 +65,7 @@ public class ApiExceptionHandler {
     return error(HttpStatus.CONFLICT, e.getMessage(), request, null);
   }
 
+
   @ExceptionHandler(OpcUaServiceException.class)
   ResponseEntity<ApiError> opcUa(OpcUaServiceException e, HttpServletRequest request) {
     log.warn("{} {}: {}", request.getMethod(), request.getRequestURI(), e.getMessage());

@@ -117,4 +117,51 @@ class SensorRegistryTest {
     assertThat(registry.get(discovered.nodeId())).contains(discovered);
     assertThat(registry.size()).as("still monitored: discovery chose it").isEqualTo(1);
   }
+
+  /** What opcua.subscription.monitor=claimed monitors: only what an owner asked for, with discovery's definition. */
+  @Test
+  void claimedListsOnlyWhatOwnersAskedFor() {
+    SensorDefinition a = sensor("A", "Objects/A");
+    SensorDefinition b = sensor("B", "Objects/B");
+    registry.replaceAll(List.of(a, b), "startup");
+    assertThat(registry.claimed()).isEmpty();
+
+    SensorDefinition bAsAsked = new SensorDefinition(b.nodeId(), "B", "B", List.of(), null, null, null, null, null,
+        null, null, List.of(), null, DetectionRule.ON_DEMAND, "asked");
+    SensorDefinition extra = sensor("X", "Objects/X");
+    registry.acquire("vdms", List.of(bAsAsked, extra));
+
+    assertThat(registry.claimed()).extracting(SensorDefinition::nodeId).containsExactly(b.nodeId(), extra.nodeId());
+    assertThat(registry.claimed().get(0)).as("discovery's definition wins").isEqualTo(b);
+    assertThat(registry.isClaimed(b.nodeId())).isTrue();
+    assertThat(registry.isClaimed(a.nodeId())).isFalse();
+
+    registry.releaseAll("vdms");
+    assertThat(registry.claimed()).isEmpty();
+    assertThat(registry.contains(b.nodeId())).as("discovered sensors stay known").isTrue();
+  }
+
+  /** In claimed mode the claim is what adds the item, so it is announced even though the view is unchanged. */
+  @Test
+  void claimingAndReleasingADiscoveredSensorIsAnnounced() {
+    SensorDefinition a = sensor("A", "Objects/A");
+    registry.replaceAll(List.of(a), "startup");
+    published.clear();
+
+    registry.acquire("vdms", List.of(a));
+    assertThat(published).singleElement().satisfies(e -> {
+      assertThat(e.getTrigger()).isEqualTo(SensorRegistry.ON_DEMAND_TRIGGER);
+      assertThat(e.getAdded()).isEmpty();
+      assertThat(e.getRemoved()).isEmpty();
+    });
+
+    registry.acquire("page", List.of(a));
+    assertThat(published).as("a second owner changes nothing").hasSize(1);
+
+    registry.release("vdms", List.of(a.nodeId()));
+    assertThat(published).as("still claimed by the page").hasSize(1);
+    registry.releaseAll("page");
+    assertThat(published).hasSize(2);
+    assertThat(registry.isClaimed(a.nodeId())).isFalse();
+  }
 }

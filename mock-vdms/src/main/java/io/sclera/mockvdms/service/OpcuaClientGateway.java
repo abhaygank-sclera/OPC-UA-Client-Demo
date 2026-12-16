@@ -10,8 +10,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 /**
- * The control plane, edge to client: calls the OPC UA client's {@code /api/vdms} endpoints. Control
- * goes over REST from VDMS to the client; readings come back to {@code POST /api/opcua/data}.
+ * The control plane, edge to client: calls the OPC UA client's API. Control goes over REST from VDMS
+ * to the client; readings come back to {@code POST /api/opcua/data}.
  */
 @Component
 public class OpcuaClientGateway {
@@ -24,6 +24,14 @@ public class OpcuaClientGateway {
   /** Body of the client's {@code PUT /api/vdms/points}. */
   record PointsRequest(String configurationId, List<String> nodeIds) {}
 
+  /** Body of the client's {@code POST /api/connection/connect} (its own Connect dialog). */
+  record ClientConnect(
+      String endpointUrl, String securityPolicy, String securityMode, String identityType, String username,
+      String password) {}
+
+  /** Body of the client's {@code POST /api/vdms/write}. */
+  record WriteRequest(String configurationId, String nodeId, String value) {}
+
   private final RestClient http;
   private final String dataUrl;
 
@@ -31,7 +39,7 @@ public class OpcuaClientGateway {
       @Value("${vdms.client-url}") String clientUrl, @Value("${vdms.public-url}") String publicUrl) {
     SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
     factory.setConnectTimeout(5_000);
-    factory.setReadTimeout(120_000); // GET /api/vdms/assets reads every device's nameplate
+    factory.setReadTimeout(60_000); // GET /api/vdms/folder reads the folder's values from the server
     this.http = RestClient.builder().baseUrl(clientUrl).requestFactory(factory).build();
     this.dataUrl = publicUrl.replaceAll("/+$", "") + "/api/opcua/data";
   }
@@ -41,7 +49,7 @@ public class OpcuaClientGateway {
     return dataUrl;
   }
 
-  /** Links the client to this configuration and connects it to the server. */
+  /** Has the client serve this configuration, over its connection to the configuration's server. */
   public JsonNode connect(OpcuaConfiguration c) {
     return http.post().uri("/api/vdms/connection")
         .contentType(MediaType.APPLICATION_JSON)
@@ -50,17 +58,36 @@ public class OpcuaClientGateway {
         .retrieve().body(JsonNode.class);
   }
 
-  /** The client's health: the configuration it serves (null after a restart) and its session state. */
+  /** The client's health: the configurations it serves (none after a restart) and its session state. */
   public JsonNode status() {
     return http.get().uri("/api/vdms/connection").retrieve().body(JsonNode.class);
   }
 
-  /** The onboarding data: assets and points with node_info. */
-  public JsonNode assets() {
-    return http.get().uri("/api/vdms/assets").retrieve().body(JsonNode.class);
+  /** The client's own connection: server, security, sign-in (never the password) and state. */
+  public JsonNode connection() {
+    return http.get().uri("/api/connection").retrieve().body(JsonNode.class);
   }
 
-  /** The active points; only their readings come back. */
+  /** Moves the client to these settings, as its own Connect dialog does; it connects in the background. */
+  public JsonNode reconnect(ClientConnect settings) {
+    return http.post().uri("/api/connection/connect")
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(settings)
+        .retrieve().body(JsonNode.class);
+  }
+
+  /** The folders with values of the server the client is on. */
+  public JsonNode folders() {
+    return http.get().uri("/api/vdms/folders").retrieve().body(JsonNode.class);
+  }
+
+  /** One folder: its variables as points with node_info, and their current values. */
+  public JsonNode folder(String nodeId) {
+    return http.get().uri(b -> b.path("/api/vdms/folder").queryParam("nodeId", "{nodeId}").build(nodeId))
+        .retrieve().body(JsonNode.class);
+  }
+
+  /** The active points of one configuration; only their readings come back for it. */
   public JsonNode points(String configurationId, List<String> nodeIds) {
     return http.put().uri("/api/vdms/points")
         .contentType(MediaType.APPLICATION_JSON)
@@ -68,7 +95,15 @@ public class OpcuaClientGateway {
         .retrieve().body(JsonNode.class);
   }
 
-  /** Disconnect and forget; an unknown configuration counts as success. */
+  /** Writes an onboarded variable; answers the server's StatusCode. */
+  public JsonNode write(String configurationId, String nodeId, String value) {
+    return http.post().uri("/api/vdms/write")
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(new WriteRequest(configurationId, nodeId, value))
+        .retrieve().body(JsonNode.class);
+  }
+
+  /** Stops serving the configuration; the client keeps its connection. Unknown counts as success. */
   public void disconnect(String configurationId) {
     http.delete().uri(b -> b.path("/api/vdms/connection").queryParam("configurationId", configurationId).build())
         .retrieve().toBodilessEntity();

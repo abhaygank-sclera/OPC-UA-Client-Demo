@@ -1,23 +1,29 @@
 # Mock VDMS (OPC UA)
 
 A small stand-in for the VDMS edge server, to test the OPC UA client end to end. It stores the OPC UA
-edge schema's three tables in MySQL and shows them on a dashboard:
+edge schema's three tables in MySQL, onboards folders of the client's server, and shows the data on a dashboard:
 
 ```
-opcua_configuration      one OPC UA server connection
-  opcua_asset            one onboarded Object (a device, or the parent node of points without one)
-    opcua_asset_attributes   one point: value, status_code, source_timestamp, node_info
+opcua_configuration      one folder of an OPC UA server, with the connection settings
+  opcua_asset            the folder: an Object with variables directly under it
+    opcua_asset_attributes   one variable: value, status_code, source_timestamp, node_info
 ```
 
-Two changes from `opcua-edge-schema-full-reference.html`:
+Changes from `opcua-edge-schema-full-reference.html`:
 - `node_key = SHA-256(node_id)`, where `node_id` is the client's `nsu=<namespace URI>;s=<id>` NodeId.
 - `opcua_asset_attributes` also has `opcua_configuration_id`, and its unique key is
   `(opcua_configuration_id, node_key)`, so a reading finds its row directly.
+- **No unique key on `opcua_configuration (vdms_id, endpoint_url)`.** A configuration here is one
+  folder, so several configurations share a server. The real schema needs the same change for this
+  flow.
 
 Kept simple:
 - HTTP both ways instead of RabbitMQ.
-- One configuration at a time, because the client holds one connection.
-- Onboarding adds every point the client found, all active.
+- A configuration uses the server the OPC UA client is connected to. The client holds one
+  connection, so the configurations on that server are served at once, over one session; a
+  configuration on another server is Offline until the client is back there.
+- Saving a configuration stores its folder's variables as a catalogue, inactive. Onboarding a
+  variable makes it active: only active variables are monitored and send readings.
 - Passwords are stored as typed. The real VDMS encrypts them with `MqttSecretConverter`.
 
 ## Run
@@ -32,7 +38,7 @@ cd "C:/OPC UA Demo/mock-vdms"
 docker compose up -d                              # MySQL on 3306 (database vdms, root / vdms), phpMyAdmin on 8081
 export JAVA_HOME="/c/Users/AbhayganK/.jdks/corretto-21.0.12"
 ../mvnw -o -f pom.xml package -DskipTests         # or, at the root: ./mvnw -o -pl mock-vdms package -DskipTests
-"$JAVA_HOME/bin/java" -jar target/mock-vdms-1.0.0-SNAPSHOT.jar
+"$JAVA_HOME/bin/java" -Xmx384m -jar target/mock-vdms-1.0.0-SNAPSHOT.jar
 ```
 
 On Windows, stop the running jar before building again, including a build of the whole
@@ -41,22 +47,40 @@ reads its `pom.xml`.
 
 Two pages:
 
-- **Dashboard**, http://127.0.0.1:9090. It shows the data; it changes nothing.
+- **Configurations**, http://127.0.0.1:9090 (the home page).
+  - **List:** one card per configuration with its status (Online, Connecting or Offline, with the
+    reason), how many of its folder's variables are onboarded, the folder, the credentials and the
+    server.
+  - **Add configuration**, step 1 *Server & credentials*: the endpoint is the OPC UA client's, read
+    from the client and not editable; security and sign-in are filled in from the client's session.
+    **Connect & find folders** reconnects the client only when the security or the user differ (a
+    blank password keeps the client's sign-in), waits until it is connected and has browsed the
+    server.
+  - Step 2 *Folder with values*: every Object with variables directly under it, however deep,
+    with the number of variables and their first names; "Configured" marks a folder another
+    configuration uses. **Save configuration** stores the configuration, the folder and its
+    variables (inactive) and pushes the configuration to the client, then opens the picker.
+  - **Onboard variables:** the folder's variables with their current values read from the server,
+    unit, EU range, data type and access. The chosen ones become active and the client monitors
+    them.
+  - **Dials:** one per onboarded variable, with the value VDMS stored from the client's readings,
+    refreshed every 2 s. The ring is red (with "Out of range" or the status written in the dial)
+    outside the EU range or for a Bad status, green for a Boolean, amber for a writable number,
+    blue for a read-only one. Click a dial for its metadata, **Write new value** (writable
+    variables) and **Remove from onboarding**.
+  - **Edit configuration** (a new folder replaces the old folder's rows) and **Delete** (the
+    client stops serving it, then the rows are deleted).
+- **Dashboard**, http://127.0.0.1:9090/dashboard.html. It shows the data; it changes nothing.
   - **Top:** connection state, number of devices and points, share of points with Good quality,
     and the time of the last reading.
-  - **Overview:** a card per device with its nameplate and key readings. "All assets" adds the
-    folders.
+  - **Overview:** a card per device with its nameplate and key readings. "Added" (the default
+    once a folder is onboarded) shows only the active folders. "All assets" adds the others.
   - **Device or folder view:** its nameplate, then each point as a tile: value, unit, quality,
     trend line and position in its engineering range. "Table" lists the same points as rows.
   - **Point details:** click a point. A chart of its recent readings (hover, or use the arrow
     keys, to read values) and its `node_info`.
   - Search, a quality filter, and light and dark themes. The address bar keeps the open device
     and point, so a link reopens the same view.
-- **Setup**, http://127.0.0.1:9090/setup.html.
-  1. Add the server; the form is filled in for Prosys. VDMS saves the row and pushes it to the
-     client.
-  2. Wait for the lamp to turn green (`is_connected`, checked every 15 s), then press **Onboard**.
-  3. The checkboxes switch a point, or a whole asset, on or off.
 
 The trend lines and charts use the last 300 numeric readings of each point. They are kept in
 memory, so they start empty when the mock VDMS starts: MySQL stores only the latest value, as in
@@ -71,12 +95,23 @@ the schema.
 ## How the two talk
 
 ```
-VDMS ── POST /api/vdms/connection ─► client   configuration + dataUrl; the client connects
-VDMS ── GET  /api/vdms/assets ─────► client   assets and points with node_info → INSERT/UPDATE rows
-VDMS ── PUT  /api/vdms/points ─────► client   NodeIds of the active points
-VDMS ◄─ POST /api/opcua/data ─────── client   batches of readings → UPDATE value, status_code, source_timestamp, timestamp
-VDMS ── GET  /api/vdms/connection ─► client   every 15 s: is_connected; after a client restart, push again
+VDMS ── GET  /api/connection ─────────► client   (step 1) the client's server, security and user, to fill in the form
+VDMS ── POST /api/connection/connect ─► client   (step 1) only if the security or the user differ: the client reconnects
+VDMS ── GET  /api/vdms/folders ───────► client   (step 2) Objects with variables directly under them
+VDMS ── GET  /api/vdms/folder?nodeId= ► client   (save, picker) the folder and its variables with node_info, and their values
+VDMS ── POST /api/vdms/connection ────► client   configuration + dataUrl; the client serves it over its connection
+VDMS ── PUT  /api/vdms/points ────────► client   NodeIds of the configuration's onboarded variables; the client monitors them
+VDMS ◄─ POST /api/opcua/data ───────── client   batches of readings (handler vdms:<configuration id>) → UPDATE value, status_code, …
+VDMS ── POST /api/vdms/write ─────────► client   (Write new value) the client writes the onboarded variable, answers the StatusCode
+VDMS ── DELETE /api/vdms/connection ──► client   (Delete) the client stops serving the configuration; its connection stays
+VDMS ── GET  /api/vdms/connection ────► client   every 15 s: is_connected per configuration; after a client restart, push again
 ```
+
+The health check compares the server the client reports with each configuration's `endpoint_url`.
+A configuration on the client's server that the client does not serve (after a client restart) is
+pushed again. A configuration on another server stays Offline, with the reason on its card: VDMS
+does not move the client. A push never changes the security or the sign-in of the client's session;
+only step 1 of the form does, for every configuration on that server.
 
 A reading finds its row like this:
 - The configuration comes from the `X-Configuration-Id` header.
@@ -89,18 +124,26 @@ per batch. If a point appears several times in one batch, only its last reading 
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/opcua/configurations` | the configurations and the current one |
-| POST | `/api/opcua/configurations` | `{name, endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password}`: save, then push |
-| POST | `/api/opcua/configurations/{id}/push` | push the configuration and active points again |
-| POST | `/api/opcua/configurations/{id}/onboard` | read the client's assets and points and write them (keeps `user_data_name`, `display_name`, `category`, `is_active`) |
-| DELETE | `/api/opcua/configurations/{id}` | tell the client to disconnect, then delete the rows |
-| GET | `/api/opcua/configurations/{id}/assets` | assets with points (named columns; `value` cut to 240 characters, `value_length` has the full length; `description`, `eu_low`, `eu_high` from `node_info`) |
-| GET | `/api/opcua/attributes/{id}` | one point, with its whole value, `node_info` and `monitoring_options` |
-| GET | `/api/opcua/attributes/{id}/history?limit=300` | the point's recent numeric readings, `[[epochMillis, value], ...]`, oldest first (in memory) |
-| GET | `/api/opcua/assets/{id}/history?limit=60` | the same for every point of an asset, by point id |
-| PUT | `/api/opcua/attributes/{id}/active` | `{"is_active": false}` |
-| PUT | `/api/opcua/assets/{id}/active` | `{"is_active": false}`: all of the asset's points |
+| GET | `/api/opcua/client` | the client's connection for step 1: `reachable`, `state`, `connected`, `endpoint_url` (the configured one), `security_policy_uri`, `security_policy`, `message_security_mode`, `user_token_type`, `username`, `error`. Never a password |
+| POST | `/api/opcua/client/connect` | step 1: `{endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password}`. 400 if the endpoint is not the client's server, or a password is needed (another user). Answers `{reconnecting, message}` |
+| GET | `/api/opcua/folders` | step 2: `{endpoint_url, discovering, folders[]}`, each with `node_id`, `path`, `display_name`, `type_definition`, `device`, `variables`, `names` (up to 4), `configured_by` (`[{id, name}]`) |
+| GET | `/api/opcua/configurations` | `configurations` (each with `status`, `status_reason`, `other_server`, `folder`, `variables_total`, `variables_active`, `has_password`; never the password), `current` (the first Online one) and `client` (the last health check: `endpoint_url`, `state`, `connected`, `reachable`, `served`) |
+| POST | `/api/opcua/configurations` | `{name, endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password, folder_node_id}`: save the configuration, its folder (active) and the folder's variables (inactive), then push |
+| PUT | `/api/opcua/configurations/{id}` | the same body: a blank password keeps the stored one; a new folder replaces the old folder's rows |
+| POST | `/api/opcua/configurations/{id}/push` | push the configuration and its onboarded variables again |
+| DELETE | `/api/opcua/configurations/{id}` | tell the client to stop serving it, then delete its rows |
+| GET | `/api/opcua/configurations/{id}/variables` | the picker: the folder's variables with `is_active`, `access`, `writable`, `eu_low`, `eu_high`, and the current value read through the client (`live: true`); variables the server added since are stored (inactive). Without the client: the stored values, with `error` saying why |
+| POST | `/api/opcua/configurations/{id}/variables/onboard` | `{"attribute_ids": [...]}`: make them active, then push |
+| GET | `/api/opcua/configurations/{id}/assets` | the folder with its variables (named columns with `node_id`; `value` cut to 240 characters, `value_length` has the full length; `description`, `eu_low`, `eu_high`, `writable` from `node_info`) |
+| GET | `/api/opcua/attributes/{id}` | one variable, with its whole value, `node_info` and `monitoring_options` |
+| GET | `/api/opcua/attributes/{id}/history?limit=300` | the variable's recent numeric readings, `[[epochMillis, value], ...]`, oldest first (in memory) |
+| GET | `/api/opcua/assets/{id}/history?limit=60` | the same for every variable of a folder, by variable id |
+| PUT | `/api/opcua/attributes/{id}/active` | `{"is_active": false}` (Remove from onboarding), then push |
+| POST | `/api/opcua/attributes/{id}/write` | `{"value": "52.5"}`: write an onboarded variable through the client; answers the client's `{nodeId, dataType, value, statusCode, good}`. 400 for a variable that is not onboarded or a value that does not fit its type |
 | POST | `/api/opcua/data` | readings from the client |
+
+Errors are `{"error": "..."}`. When the client refuses (400, 404, 409, 503) its message and status
+are passed on; when it does not answer, 502.
 
 ## Looking at the data
 
@@ -111,8 +154,8 @@ docker exec -it mock-vdms-mysql mysql --default-character-set=utf8mb4 -uroot -pv
 ```
 
 ```sql
-SELECT name, value, unit, status_code, source_timestamp, timestamp FROM opcua_asset_attributes LIMIT 20;
-SELECT name, JSON_PRETTY(node_info) FROM opcua_asset WHERE name = 'AirCompressor-1';
+SELECT c.name, a.browse_path FROM opcua_configuration c JOIN opcua_asset a ON a.opcua_configuration_id = c.id;
+SELECT name, is_active, value, unit, status_code, source_timestamp, timestamp FROM opcua_asset_attributes LIMIT 20;
 ```
 
 `--default-character-set=utf8mb4` makes the console show `°C` correctly; the data itself is
@@ -122,4 +165,13 @@ UTF-8 either way.
 
 ```bash
 docker compose down -v      # removes MySQL, phpMyAdmin and the data
+```
+
+A database created before configurations became folders still has the unique key on
+`(vdms_id, endpoint_url)`, which `ddl-auto: update` does not drop. Drop it once (the foreign key on
+`vdms_id` needs an index of its own first):
+
+```bash
+docker exec mock-vdms-mysql mysql -uroot -pvdms vdms \
+  -e "ALTER TABLE opcua_configuration ADD INDEX idx_opcua_config_vdms (vdms_id), DROP INDEX uk_opcua_config;"
 ```

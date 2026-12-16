@@ -30,8 +30,10 @@ Java files are named relative to `opcua-client/src/main/java/com/example/opcuade
 * The page tells the client **which devices it shows** (`PUT /api/devices/live/{session}`). The
   page's handler then matches exactly those devices' data variables, so the stream carries their
   readings and nothing else.
-* A device value that discovery did **not** choose is **monitored on demand**: it is added to the
-  subscription while some page shows its device, and removed when none does.
+* A device value that is not already monitored (with `opcua.subscription.monitor: claimed`, the
+  default, none is unless it is onboarded in VDMS) is **monitored on
+  demand**: it is added to the subscription while some page shows its device, and removed when
+  none does.
 * Values come from the OPC UA subscription, the moment the server reports them. The page reads
   from the server every 5 s only what cannot stream: values the server will not let the client
   monitor, and everything while the stream is down.
@@ -250,7 +252,11 @@ The monitored set is both together. Rules:
 * **Server switch.** All sessions' on-demand variables are released and their watched sets
   cleared; each page sends its set again once the new session is connected.
 
-**When does it matter?** By default the client monitors every readable variable
+**When does it matter?** With `opcua.subscription.monitor: claimed` (the default in
+`application.yml`) always: the page claims every value of the devices it shows, and only claimed
+variables (these and the variables onboarded in VDMS) are monitored, so
+`monitoredOnDemand` counts the values discovery itself did not choose. With `monitor: all` the
+client monitors every readable variable
 (`opcua.discovery.include-all-variables: true`), so on most servers every device value is already
 in the subscription and `monitoredOnDemand` is 0, as on Prosys. It matters when that setting is
 `false` (only detected sensors are monitored; a setpoint or a status variable is not), and on

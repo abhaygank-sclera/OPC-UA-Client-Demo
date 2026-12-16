@@ -101,6 +101,7 @@ public class SensorDiscoveryService {
   private final OpcUaClientProperties.Discovery config;
   private final SensorRegistry registry;
   private final NodeRegistry nodes;
+  private final OnDemandSensors onDemand;
   private final DiscoveryCacheStore cache;
   private final SensorDetector detector;
   private final LiveValueFilter liveFilter;
@@ -137,12 +138,14 @@ public class SensorDiscoveryService {
       OpcUaClientProperties props,
       SensorRegistry registry,
       NodeRegistry nodes,
+      OnDemandSensors onDemand,
       DiscoveryCacheStore cache,
       TypeTrees typeTrees) {
     this.connection = connection;
     this.config = props.discovery();
     this.registry = registry;
     this.nodes = nodes;
+    this.onDemand = onDemand;
     this.cache = cache;
     this.detector = new SensorDetector(
         config.fallback().enabled(), config.fallback().namePattern(), config.includeAllVariables());
@@ -416,6 +419,9 @@ public class SensorDiscoveryService {
         }
         nodes.replaceAll(result.nodes());
         diff = registry.replaceAll(sensors, trigger);
+        // Variables claimed before the inventory had them (a VDMS push right after the client
+        // started) are named by their NodeId, with no path, until now.
+        onDemand.nameFromInventory();
       }
       AddressSpaceCrawler.Stats stats = result.stats();
       DiscoverySummary summary =

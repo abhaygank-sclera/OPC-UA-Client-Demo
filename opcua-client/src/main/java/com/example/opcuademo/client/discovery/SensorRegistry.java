@@ -11,13 +11,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 /**
  * The current set of monitored variables ("sensors"), keyed by expanded NodeId: those discovery chose,
- * replaced atomically by each run, plus those monitored <em>on demand</em> while an owner (a Devices
- * page showing their device) needs them. Readers never see a partially updated set.
+ * replaced atomically by each run, plus those monitored <em>on demand</em> while an owner needs them:
+ * a Devices page showing their device, or a VDMS configuration, whose active points are the variables
+ * onboarded in VDMS. Readers never see a partially updated set.
  */
 @Component
 public class SensorRegistry {
@@ -43,11 +45,13 @@ public class SensorRegistry {
   private final Map<String, OnDemand> onDemand = new LinkedHashMap<>();
   /** Discovered ones (in their order), then the on-demand ones discovery did not choose. */
   private volatile Map<String, SensorDefinition> sensors = Map.of();
+  /** The claimed NodeIds at the last publish. Guarded by {@code this}. */
+  private Set<String> publishedClaims = Set.of();
 
   public SensorRegistry(ApplicationEventPublisher events, OpcUaMetrics metrics) {
     this.events = events;
     metrics.gauge("opcua.sensors.discovered", "Sensors found by discovery", () -> discovered.size());
-    metrics.gauge("opcua.sensors.on-demand", "Variables monitored only while a Devices page shows them",
+    metrics.gauge("opcua.sensors.on-demand", "Variables claimed on demand (Devices pages, VDMS points) that discovery did not choose",
         () -> sensors.size() - discovered.size());
   }
 
@@ -132,6 +136,44 @@ public class SensorRegistry {
     return publish(ON_DEMAND_TRIGGER);
   }
 
+  /**
+   * Replaces the definitions of the variables monitored on demand with {@code update}'s, keeping who
+   * asked for them; publishes only if one changed.
+   */
+  public synchronized Diff updateOnDemand(UnaryOperator<SensorDefinition> update) {
+    boolean updated = false;
+    for (Map.Entry<String, OnDemand> entry : onDemand.entrySet()) {
+      SensorDefinition known = entry.getValue().sensor();
+      SensorDefinition next = update.apply(known);
+      if (!next.equals(known)) {
+        entry.setValue(new OnDemand(next, entry.getValue().owners()));
+        updated = true;
+      }
+    }
+    return updated ? publish(ON_DEMAND_TRIGGER) : new Diff(List.of(), List.of(), List.of());
+  }
+
+  /**
+   * The sensors some owner asked for, in the order they were first asked for; a variable discovery
+   * also chose has discovery's definition. What {@code opcua.subscription.monitor: claimed} monitors.
+   */
+  public synchronized List<SensorDefinition> claimed() {
+    Map<String, SensorDefinition> view = sensors;
+    List<SensorDefinition> list = new ArrayList<>(onDemand.size());
+    for (String id : onDemand.keySet()) {
+      SensorDefinition s = view.get(id);
+      if (s != null) {
+        list.add(s);
+      }
+    }
+    return list;
+  }
+
+  /** Whether some owner asked for this variable. */
+  public synchronized boolean isClaimed(String nodeId) {
+    return onDemand.containsKey(nodeId);
+  }
+
   /** The variables {@code owner} has asked for. */
   public synchronized Set<String> acquiredBy(String owner) {
     Set<String> ids = new HashSet<>();
@@ -164,7 +206,11 @@ public class SensorRegistry {
 
     Diff diff = new Diff(added, removed, changed);
     sensors = Collections.unmodifiableMap(next);
-    if (!diff.isEmpty()) {
+    // Claiming (or releasing) a variable discovery also chose leaves the view as it was, but with
+    // opcua.subscription.monitor=claimed it is what adds (or deletes) its MonitoredItem.
+    boolean claimsChanged = !publishedClaims.equals(onDemand.keySet());
+    publishedClaims = Set.copyOf(onDemand.keySet());
+    if (!diff.isEmpty() || claimsChanged) {
       events.publishEvent(new SensorsChangedEvent(this, List.copyOf(next.values()), added, removed, changed, trigger));
     }
     return diff;

@@ -8,12 +8,16 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The hot path: readings from the client land in value, status_code and source_timestamp. Each
  * batch from the client becomes one JDBC batch of UPDATEs on the unique key (configuration,
  * node_key); a point read several times in one batch is written once, with its last reading. The
  * JSON columns are never touched here.
+ *
+ * <p>The batch is one transaction: MySQL flushes its logs to disk at every commit, so committing
+ * each row on its own limited the mock to about 50 points a second.
  */
 @Service
 public class OpcuaDataIngest {
@@ -37,6 +41,7 @@ public class OpcuaDataIngest {
    * @param configurationId from the client's {@code X-Configuration-Id} header
    * @param batch the client's body: {@code {handler, source, sentAt, readings: [...]}}
    */
+  @Transactional
   public Ingested ingest(String configurationId, JsonNode batch) {
     JsonNode readings = batch.path("readings");
     Map<String, JsonNode> latest = new LinkedHashMap<>();

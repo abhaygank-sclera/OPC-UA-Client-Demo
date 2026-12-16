@@ -3,18 +3,14 @@ package com.example.opcuademo.client.device;
 import com.example.opcuademo.client.connection.ConnectionInfoChangedEvent;
 import com.example.opcuademo.client.connection.ConnectionStateChangedEvent;
 import com.example.opcuademo.client.connection.ConnectionTargetChangedEvent;
-import com.example.opcuademo.client.connection.NotConnectedException;
 import com.example.opcuademo.client.connection.OpcUaConnectionManager;
-import com.example.opcuademo.client.connection.OpcUaServiceException;
-import com.example.opcuademo.client.discovery.NodeAttributeReader;
+import com.example.opcuademo.client.discovery.OnDemandSensors;
 import com.example.opcuademo.client.discovery.SensorRegistry;
 import com.example.opcuademo.client.discovery.SensorsChangedEvent;
 import com.example.opcuademo.client.handler.HandlerDispatcher;
-import com.example.opcuademo.client.model.DataValueDto;
 import com.example.opcuademo.client.model.DetectionRule;
 import com.example.opcuademo.client.model.NodeSummary;
 import com.example.opcuademo.client.model.SensorDefinition;
-import com.example.opcuademo.client.model.ValueKind;
 import com.example.opcuademo.client.subscription.SensorSubscriptionService;
 import java.io.IOException;
 import java.time.Instant;
@@ -46,9 +42,10 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * <p>A page opens {@code GET /api/devices/live} and gets a session: a {@link DeviceLiveSession},
  * registered with the {@link HandlerDispatcher} as a per-sensor handler. The page then says which
  * devices it shows ({@code PUT /api/devices/live/{session}}); the session's handler matches exactly
- * those devices' data variables, so the stream carries their readings and nothing else. Variables
- * discovery did not choose are monitored on demand ({@link SensorRegistry#acquire}) for as long as a
- * page shows their device, so every tile updates from the subscription instead of being polled.
+ * those devices' data variables, so the stream carries their readings and nothing else. The page
+ * claims those variables ({@link SensorRegistry#acquire}) for as long as it shows their device: those
+ * discovery did not choose are monitored on demand, and with {@code opcua.subscription.monitor:
+ * claimed} the others too, so every tile updates from the subscription instead of being polled.
  * Closing the page (or the stream breaking) ends the session and releases them.
  */
 @Service
@@ -61,9 +58,7 @@ public class DeviceLiveService implements SmartLifecycle {
 
   private static final Logger log = LoggerFactory.getLogger(DeviceLiveService.class);
   private static final int QUEUE_CAPACITY = 20_000;
-  /** Statuses for which monitoring cannot work, so the variable is not asked for. */
-  private static final Set<String> NOT_MONITORABLE =
-      Set.of("Bad_NotReadable", "Bad_UserAccessDenied", "Bad_NodeIdUnknown", "Bad_AttributeIdInvalid");
+  private static final String ON_DEMAND_REASON = "Not chosen by discovery; monitored while its device is open on the Devices page";
 
   /** What a watch request did. */
   public record WatchResult(
@@ -75,7 +70,7 @@ public class DeviceLiveService implements SmartLifecycle {
       Map<String, String> notMonitored) {}
 
   private final DeviceService devices;
-  private final NodeAttributeReader reader;
+  private final OnDemandSensors onDemand;
   private final SensorRegistry registry;
   private final HandlerDispatcher dispatcher;
   private final OpcUaConnectionManager connection;
@@ -91,13 +86,13 @@ public class DeviceLiveService implements SmartLifecycle {
 
   public DeviceLiveService(
       DeviceService devices,
-      NodeAttributeReader reader,
+      OnDemandSensors onDemand,
       SensorRegistry registry,
       HandlerDispatcher dispatcher,
       OpcUaConnectionManager connection,
       SensorSubscriptionService subscription) {
     this.devices = devices;
-    this.reader = reader;
+    this.onDemand = onDemand;
     this.registry = registry;
     this.dispatcher = dispatcher;
     this.connection = connection;
@@ -166,7 +161,12 @@ public class DeviceLiveService implements SmartLifecycle {
 
     Map<String, String> notMonitored = new LinkedHashMap<>();
     overLimit.forEach(id -> notMonitored.put(id, "more than " + MAX_VARIABLES + " values on one page"));
-    List<SensorDefinition> wanted = onDemandDefinitions(variables, notMonitored);
+    // Every variable the page shows is claimed, also those discovery chose: with
+    // opcua.subscription.monitor=claimed only claimed variables are monitored.
+    OnDemandSensors.Definitions found = onDemand.definitions(variables.keySet(), ON_DEMAND_REASON, false);
+    notMonitored.putAll(found.notMonitored());
+    List<SensorDefinition> wanted = found.sensors();
+    int newlyMonitored = (int) wanted.stream().filter(s -> s.detectionRule() == DetectionRule.ON_DEMAND).count();
     synchronized (session) {
       // The route first, so the first notification of a new MonitoredItem already reaches the page.
       session.watch(variables.keySet());
@@ -179,76 +179,8 @@ public class DeviceLiveService implements SmartLifecycle {
     }
     dispatcher.refresh();
     log.debug("Devices page stream {}: {} devices, {} variables, {} monitored on demand, {} not monitorable",
-        sessionId, known.size(), variables.size(), wanted.size(), notMonitored.size());
-    return new WatchResult(sessionId, known, unknown, variables.size(), wanted.size(), notMonitored);
-  }
-
-  /**
-   * Sensor definitions for the variables discovery did not choose. Those already monitored on demand
-   * (for another page) keep their definition; the others are read once, for their DataType and to
-   * leave out what cannot be monitored.
-   */
-  private List<SensorDefinition> onDemandDefinitions(Map<String, NodeSummary> variables, Map<String, String> notMonitored) {
-    List<SensorDefinition> definitions = new ArrayList<>();
-    List<String> toRead = new ArrayList<>();
-    for (String nodeId : variables.keySet()) {
-      SensorDefinition known = registry.get(nodeId).orElse(null);
-      if (known == null) {
-        toRead.add(nodeId);
-      } else if (known.detectionRule() == DetectionRule.ON_DEMAND) {
-        definitions.add(known);
-      }
-      // else: discovery chose it, it is monitored anyway
-    }
-    if (toRead.isEmpty()) {
-      return definitions;
-    }
-    Map<String, DataValueDto> read;
-    try {
-      read = reader.readValues(toRead);
-    } catch (NotConnectedException | OpcUaServiceException e) {
-      toRead.forEach(id -> notMonitored.put(id, "not read: " + e.getMessage()));
-      return definitions;
-    }
-    for (String nodeId : toRead) {
-      DataValueDto value = read.get(nodeId);
-      String status = value == null || value.statusCode() == null ? null : value.statusCode().name();
-      if (value == null || (status != null && NOT_MONITORABLE.contains(status))) {
-        notMonitored.put(nodeId, status == null ? "no value" : status);
-        continue;
-      }
-      NodeSummary node = variables.get(nodeId);
-      definitions.add(new SensorDefinition(
-          nodeId,
-          node.browseName(),
-          node.displayName(),
-          List.of(node.path()),
-          value.dataType(),
-          null,
-          kindOf(value.value()),
-          node.typeDefinition(),
-          node.typeDefinitionId(),
-          null,
-          null,
-          List.of(),
-          null,
-          DetectionRule.ON_DEMAND,
-          "Not chosen by discovery; monitored while its device is open on the Devices page"));
-    }
-    return definitions;
-  }
-
-  private static ValueKind kindOf(Object value) {
-    if (value instanceof Boolean) {
-      return ValueKind.BOOLEAN;
-    }
-    if (value instanceof Number) {
-      return ValueKind.NUMERIC;
-    }
-    if (value instanceof String) {
-      return ValueKind.STRING;
-    }
-    return ValueKind.OTHER;
+        sessionId, known.size(), variables.size(), newlyMonitored, notMonitored.size());
+    return new WatchResult(sessionId, known, unknown, variables.size(), newlyMonitored, notMonitored);
   }
 
   private void close(DeviceLiveSession session, String why) {

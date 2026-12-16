@@ -222,7 +222,8 @@ public record OpcUaClientProperties(
       @Min(1) @Max(10000) @DefaultValue("500") int batchSize,
       @Min(1) @Max(1000000) @DefaultValue("10000") int maxMonitoredItems,
       @Min(1) @Max(100000) @DefaultValue("500") int historySize,
-      @Min(100) @DefaultValue("2000") long staleCheckIntervalMs) {
+      @Min(100) @DefaultValue("2000") long staleCheckIntervalMs,
+      @NotNull @DefaultValue("all") MonitorSelection monitor) {
 
     @AssertTrue(message = "subscription.lifetime-count must be at least 3 x max-keep-alive-count")
     public boolean isLifetimeValid() {

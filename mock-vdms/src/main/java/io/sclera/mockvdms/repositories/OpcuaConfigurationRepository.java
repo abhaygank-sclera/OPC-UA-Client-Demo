@@ -11,6 +11,4 @@ public interface OpcuaConfigurationRepository extends JpaRepository<OpcuaConfigu
   @Query("SELECT c FROM OpcuaConfiguration c WHERE c.vdms.id = :vdmsId ORDER BY c.name")
   List<OpcuaConfiguration> findByVdms(@Param("vdmsId") String vdmsId);
 
-  @Query("SELECT COUNT(c) > 0 FROM OpcuaConfiguration c WHERE c.vdms.id = :vdmsId AND c.endpoint_url = :endpointUrl")
-  boolean existsByEndpoint(@Param("vdmsId") String vdmsId, @Param("endpointUrl") String endpointUrl);
 }

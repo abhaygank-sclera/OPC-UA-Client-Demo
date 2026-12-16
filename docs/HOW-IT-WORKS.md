@@ -451,8 +451,11 @@ flowchart TD
 are metadata of their parent. So is a PropertyType variable reached another way, e.g. through a
 DI-style `Identification` folder that Organizes the nameplate.
 
-A variable discovery does not choose is still monitored **on demand** while a Devices page shows
-its device (7.4).
+With `opcua.subscription.monitor: claimed` (the default in `application.yml`) a discovered variable
+is listed but monitored only when claimed: by a VDMS configuration that onboarded it (its active
+points, owner `vdms:<configuration id>`) or while a Devices page shows its device. With `all`, every chosen variable
+is monitored. A variable discovery does not choose is still monitored **on demand** while a
+Devices page shows its device (7.4).
 
 ### 5.2 Detection rules
 

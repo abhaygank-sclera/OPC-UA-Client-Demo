@@ -84,6 +84,25 @@ public record SensorDefinition(
         valueRank, arrayDimensions, userAccessLevel, minimumSamplingInterval, historizing, instrumentRange);
   }
 
+  /** The same sensor with these AccessLevel and UserAccessLevel flags. */
+  public SensorDefinition withAccessLevels(List<String> access, List<String> userAccess) {
+    return new SensorDefinition(nodeId, browseName, displayName, paths, dataType, dataTypeId, valueKind, typeDefinition,
+        typeDefinitionId, engineeringUnits, euRange, access, description, detectionRule, detectionReason,
+        valueRank, arrayDimensions, userAccess, minimumSamplingInterval, historizing, instrumentRange);
+  }
+
+  /**
+   * The same sensor with the names, browse path, type and description that browsing found for its
+   * node; the value's attributes (DataType, access levels, ...) are kept.
+   */
+  public SensorDefinition withNode(NodeSummary node) {
+    return new SensorDefinition(nodeId, node.browseName(), node.displayName(),
+        node.path() == null ? paths : List.of(node.path()), dataType, dataTypeId, valueKind, node.typeDefinition(),
+        node.typeDefinitionId(), engineeringUnits, euRange, accessLevel, node.description(), detectionRule,
+        detectionReason, valueRank, arrayDimensions, userAccessLevel, minimumSamplingInterval, historizing,
+        instrumentRange);
+  }
+
   /**
    * Whether the two differ in anything but their onboarding attributes: those are kept up to date,
    * but a change of them alone is no reason to tell the subscription, handlers and pages.

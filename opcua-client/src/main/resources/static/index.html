@@ -1268,6 +1268,8 @@ function writeRow(row, flash) {
     c.status.replaceChildren(statusEl(m.error && m.error.name, 'Not monitored: ' + (m.error ? m.error.name : 'failed')));
   } else if (m.status === 'LIMIT_REACHED') {
     c.status.replaceChildren(statusEl('Uncertain', 'Not monitored: max-monitored-items'));
+  } else if (m.status === 'NOT_SELECTED') {
+    c.status.replaceChildren(statusEl(null, 'Not monitored: not onboarded in VDMS'));
   } else {
     c.status.replaceChildren(statusEl(null, 'Waiting for a value'));
   }

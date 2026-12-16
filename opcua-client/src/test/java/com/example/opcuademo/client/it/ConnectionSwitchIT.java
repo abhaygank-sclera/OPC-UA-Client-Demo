@@ -53,6 +53,8 @@ class ConnectionSwitchIT {
     serverA = new DemoServerFixture("switch-a").start();
     serverB = new DemoServerFixture("switch-b").start();
     registry.add("opcua.endpoint-url", serverA::endpointUrl);
+    // These tests expect every discovered variable to be monitored (the default is only what VDMS onboards).
+    registry.add("opcua.subscription.monitor", () -> "all");
     registry.add("opcua.security-policy", () -> "None");
     registry.add("opcua.security-mode", () -> "None");
     registry.add("opcua.identity.type", () -> "anonymous");

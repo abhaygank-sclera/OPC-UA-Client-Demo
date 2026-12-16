@@ -36,6 +36,7 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText;
 import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId;
 import org.eclipse.milo.opcua.stack.core.types.builtin.QualifiedName;
 import org.eclipse.milo.opcua.stack.core.types.builtin.StatusCode;
+import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UByte;
 import org.eclipse.milo.opcua.stack.core.types.enumerated.NodeClass;
 import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn;
 import org.eclipse.milo.opcua.stack.core.types.structured.EnumDefinition;
@@ -272,6 +273,48 @@ public class NodeAttributeReader {
       result.put(keys.get(i), DataValueMapper.toDto(key, typeName, values[i], decoder));
     }
     return result;
+  }
+
+  /**
+   * AccessLevel and UserAccessLevel of a Variable as flag names, e.g. {@code [CurrentRead,
+   * CurrentWrite]}; null when the attribute could not be read.
+   */
+  public record AccessLevels(List<String> accessLevel, List<String> userAccessLevel) {}
+
+  /**
+   * AccessLevel and UserAccessLevel of many Variables in as few Read calls as the read batch size
+   * allows. Keyed by the NodeIds as given.
+   */
+  public Map<String, AccessLevels> readAccessLevels(List<String> nodeIds) {
+    OpcUaClient client = connection.requireClient();
+    NamespaceTable namespaces = client.getNamespaceTable();
+    List<String> keys = new ArrayList<>(new LinkedHashSet<>(nodeIds));
+    Map<String, AccessLevels> result = new LinkedHashMap<>();
+    int perCall = Math.max(1, config.readBatchSize() / 2);
+    for (int from = 0; from < keys.size(); from += perCall) {
+      int to = Math.min(keys.size(), from + perCall);
+      List<ReadValueId> reads = new ArrayList<>(2 * (to - from));
+      for (String key : keys.subList(from, to)) {
+        NodeId id = NodeIdMapper.toNodeId(key, namespaces);
+        reads.add(new ReadValueId(id, AttributeId.AccessLevel.uid(), null, QualifiedName.NULL_VALUE));
+        reads.add(new ReadValueId(id, AttributeId.UserAccessLevel.uid(), null, QualifiedName.NULL_VALUE));
+      }
+      try {
+        DataValue[] results = client.read(0.0, TimestampsToReturn.Neither, reads).getResults();
+        for (int i = from; i < to; i++) {
+          int at = 2 * (i - from);
+          result.put(keys.get(i), new AccessLevels(accessFlags(results[at]), accessFlags(results[at + 1])));
+        }
+      } catch (UaException e) {
+        throw OpcUaServiceException.of("Read of " + (to - from) + " access levels", e);
+      }
+    }
+    return result;
+  }
+
+  private static List<String> accessFlags(DataValue dv) {
+    UByte mask = valueOf(dv, UByte.class);
+    return mask == null ? null : flags(mask.intValue(), ACCESS_LEVEL_BITS);
   }
 
   // region attributes

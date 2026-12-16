@@ -3,6 +3,7 @@ package com.example.opcuademo.client.subscription;
 import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.ubyte;
 import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint;
 
+import com.example.opcuademo.client.config.MonitorSelection;
 import com.example.opcuademo.client.config.OpcUaClientProperties;
 import com.example.opcuademo.client.connection.ConnectionFailureHints;
 import com.example.opcuademo.client.connection.ConnectionStateChangedEvent;
@@ -63,7 +64,10 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Service;
 
 /**
- * Keeps one OPC UA Subscription with one MonitoredItem per discovered sensor.
+ * Keeps one OPC UA Subscription with one MonitoredItem per sensor: every discovered and claimed one
+ * with {@code opcua.subscription.monitor: all}, only the claimed ones (the points of the assets added
+ * in VDMS, the variables open Devices pages show) with {@code claimed}. Adding or removing an asset
+ * creates or deletes just its items in this one subscription.
  *
  * <p><b>Subscription</b>: the server samples every MonitoredItem at its (revised) sampling
  * interval, queues changes and sends them in a NotificationMessage once per publishing interval
@@ -349,7 +353,7 @@ public class SensorSubscriptionService implements SmartLifecycle {
 
   private void recreate(OpcUaClient client, String reason) {
     recreations.incrementAndGet();
-    log.warn("Recreating the subscription with {} MonitoredItems because {}", registry.size(), reason);
+    log.warn("Recreating the subscription with {} MonitoredItems because {}", items.size(), reason);
     OpcUaSubscription old = subscription;
     if (old != null) {
       old.setSubscriptionListener(null);
@@ -428,8 +432,11 @@ public class SensorSubscriptionService implements SmartLifecycle {
     }
     // On-demand variables first (a user is looking at them), then the discovered ones by browse path;
     // beyond max-monitored-items nothing is monitored, so one very large server cannot exhaust the
-    // client or the server.
-    List<SensorDefinition> selected = registry.prioritized();
+    // client or the server. With monitor: claimed only the on-demand ones (assets added in VDMS, open
+    // Devices pages): adding an asset appends its items to this subscription, removing it deletes them.
+    List<SensorDefinition> selected = config.monitor() == MonitorSelection.CLAIMED
+        ? registry.claimed()
+        : registry.prioritized();
     int max = config.maxMonitoredItems();
     Map<String, SensorDefinition> desired = new LinkedHashMap<>();
     selected.stream().limit(max).forEach(d -> desired.put(d.nodeId(), d));
@@ -858,7 +865,18 @@ public class SensorSubscriptionService implements SmartLifecycle {
 
   /** Requested filter, revised sampling interval and queue size, or the StatusCode of a failed item. */
   public MonitoringInfo monitoringInfo(String nodeId) {
-    return monitoring.getOrDefault(nodeId, MonitoringInfo.notMonitored());
+    MonitoringInfo info = monitoring.get(nodeId);
+    if (info != null) {
+      return info;
+    }
+    return config.monitor() == MonitorSelection.CLAIMED && !registry.isClaimed(nodeId)
+        ? MonitoringInfo.notSelected()
+        : MonitoringInfo.notMonitored();
+  }
+
+  /** Which variables get a MonitoredItem ({@code opcua.subscription.monitor}). */
+  public MonitorSelection monitorSelection() {
+    return config.monitor();
   }
 
   /**

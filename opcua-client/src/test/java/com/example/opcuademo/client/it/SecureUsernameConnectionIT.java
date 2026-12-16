@@ -65,6 +65,8 @@ class SecureUsernameConnectionIT {
   static void properties(DynamicPropertyRegistry registry) {
     server = new DemoServerFixture("secure").start();
     registry.add("opcua.endpoint-url", server::endpointUrl);
+    // These tests expect every discovered variable to be monitored (the default is only what VDMS onboards).
+    registry.add("opcua.subscription.monitor", () -> "all");
     registry.add("opcua.security-policy", () -> "Basic256Sha256");
     registry.add("opcua.security-mode", () -> "SignAndEncrypt");
     registry.add("opcua.trust-all-server-certs", () -> "false");
