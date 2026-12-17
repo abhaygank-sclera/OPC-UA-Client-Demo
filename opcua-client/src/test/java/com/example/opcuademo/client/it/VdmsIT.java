@@ -100,6 +100,10 @@ class VdmsIT {
         .filter(f -> AHU1.equals(f.get("nodeId").asText())).findFirst().orElseThrow();
     assertThat(ahu1.get("variables").asInt()).isEqualTo(4);
     assertThat(ahu1.get("path").asText()).endsWith("/AHU1");
+    // A plain Object without a marker: nothing says it is a device, so it stays visible as UNKNOWN.
+    assertThat(ahu1.get("category").asText()).isEqualTo("UNKNOWN");
+    assertThat(ahu1.get("rule").asText()).isEqualTo("NONE");
+    assertThat(ahu1.get("reason").asText()).isNotBlank();
 
     JsonNode folder = get("/api/vdms/folder?nodeId=" + AHU1);
     Map<String, JsonNode> points = new HashMap<>();
@@ -108,6 +112,10 @@ class VdmsIT {
     assertThat(points.get(SETPOINT).get("nodeInfo").get("accessLevel").asInt() & 2).as("CurrentWrite").isEqualTo(2);
     assertThat(points.get(SUPPLY).get("nodeInfo").get("accessLevel").asInt() & 2).isZero();
     assertThat(folder.get("values").get(SUPPLY).get("value").isNumber()).isTrue();
+    JsonNode states = points.get(AHU1 + "/FanStatus").get("nodeInfo").get("stateLabels");
+    assertThat(states.get("true").asText()).isEqualTo("Running");
+    assertThat(states.get("false").asText()).isEqualTo("Stopped");
+    assertThat(points.get(SUPPLY).get("nodeInfo").get("stateLabels").isNull()).isTrue();
 
     // Serve a configuration with two active points: only their readings are forwarded.
     Map<String, Object> link = new HashMap<>();

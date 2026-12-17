@@ -6,15 +6,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.sclera.mockvdms.models.OpcuaAsset;
 import io.sclera.mockvdms.models.OpcuaAssetAttributes;
 import io.sclera.mockvdms.models.OpcuaConfiguration;
+import io.sclera.mockvdms.models.OpcuaFolderOverride;
 import io.sclera.mockvdms.models.Vdms;
 import io.sclera.mockvdms.repositories.OpcuaAssetAttributesRepository;
 import io.sclera.mockvdms.repositories.OpcuaAssetRepository;
 import io.sclera.mockvdms.repositories.OpcuaConfigurationRepository;
+import io.sclera.mockvdms.repositories.OpcuaFolderOverrideRepository;
 import io.sclera.mockvdms.repositories.VdmsRepository;
 import io.sclera.mockvdms.service.OpcuaClientGateway.ClientConnect;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -114,10 +117,28 @@ public class OpcuaService {
   /** A configuration that uses a folder. */
   public record Used(String id, String name) {}
 
-  /** One folder with values on the client's server, for step 2; configured_by: the configurations using it. */
+  /**
+   * One folder with values on the client's server, for step 2.
+   *
+   * @param category DEVICE, SYSTEM, METADATA or UNKNOWN: the user's word when {@code overridden}, else the
+   *     client's. It only groups the list; every folder can be chosen
+   * @param auto_category what the client's rules say
+   * @param rule the rule behind {@code auto_category}
+   * @param reason what that rule found
+   * @param evidence what else the client knows about the folder
+   * @param configured_by the configurations using it
+   */
   public record FolderOption(
       String node_id, String path, String display_name, String type_definition, boolean device, int variables,
-      List<String> names, List<Used> configured_by) {}
+      List<String> names, String category, String auto_category, boolean overridden, String rule, String reason,
+      List<String> evidence, List<Used> configured_by) {}
+
+  /**
+   * Body of {@code PUT /api/opcua/folders/category}.
+   *
+   * @param category DEVICE or SYSTEM; null goes back to the client's own result
+   */
+  public record FolderCategory(String endpoint_url, String node_id, String category) {}
 
   /** Answer of {@code GET /api/opcua/folders}. */
   public record FolderOptions(String endpoint_url, boolean discovering, List<FolderOption> folders) {}
@@ -126,12 +147,15 @@ public class OpcuaService {
    * One variable of a configuration's folder, for "Onboard variables".
    *
    * @param access {@code Read} or {@code Read / Write} (UserAccessLevel, else AccessLevel)
+   * @param state_labels what the values mean, by the value as text, e.g. {@code {"true": "Running"}}; or null
+   * @param definition how the server says the value is produced, or null
+   * @param nameplate whether it only describes the device, e.g. Manufacturer; those are listed last
    * @param value the current value: read live when {@code live}, else the last one stored
    */
   public record VariableRow(
       String id, String node_id, String name, String display_name, String browse_path, String data_type, String unit,
-      Double eu_low, Double eu_high, String access, boolean writable, String description, boolean is_active,
-      Object value, String status_code, Object source_timestamp) {}
+      Double eu_low, Double eu_high, String access, boolean writable, String description, JsonNode state_labels,
+      String definition, boolean nameplate, boolean is_active, Object value, String status_code, Object source_timestamp) {}
 
   /**
    * Answer of {@code GET /api/opcua/configurations/{id}/variables}.
@@ -145,6 +169,7 @@ public class OpcuaService {
   private final OpcuaConfigurationRepository configurations;
   private final OpcuaAssetRepository assets;
   private final OpcuaAssetAttributesRepository attributes;
+  private final OpcuaFolderOverrideRepository overrides;
   private final OpcuaClientGateway client;
   private final JdbcTemplate jdbc;
   private final ObjectMapper json;
@@ -154,12 +179,14 @@ public class OpcuaService {
 
   public OpcuaService(
       VdmsRepository vdmsRepository, OpcuaConfigurationRepository configurations, OpcuaAssetRepository assets,
-      OpcuaAssetAttributesRepository attributes, OpcuaClientGateway client, JdbcTemplate jdbc, ObjectMapper json,
+      OpcuaAssetAttributesRepository attributes, OpcuaFolderOverrideRepository overrides, OpcuaClientGateway client,
+      JdbcTemplate jdbc, ObjectMapper json,
       @Value("${vdms.id}") String vdmsId) {
     this.vdmsRepository = vdmsRepository;
     this.configurations = configurations;
     this.assets = assets;
     this.attributes = attributes;
+    this.overrides = overrides;
     this.client = client;
     this.jdbc = jdbc;
     this.json = json;
@@ -306,16 +333,53 @@ public class OpcuaService {
         rs -> {
           usedBy.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(new Used(rs.getString(2), rs.getString(3)));
         });
+    String endpoint = text(answer, "endpointUrl");
+    Map<String, String> chosen = overrides.findAll().stream()
+        .collect(Collectors.toMap(OpcuaFolderOverride::getId, OpcuaFolderOverride::getCategory));
     List<FolderOption> folders = new ArrayList<>();
     for (JsonNode f : answer.path("folders")) {
-      List<String> names = new ArrayList<>();
-      f.path("names").forEach(n -> names.add(n.asText()));
       String nodeId = text(f, "nodeId");
+      String auto = orDefault(text(f, "category"), "UNKNOWN");
+      String override = chosen.get(overrideId(endpoint, nodeId));
       folders.add(new FolderOption(nodeId, text(f, "path"), text(f, "displayName"), text(f, "typeDefinition"),
-          f.path("device").asBoolean(false), f.path("variables").asInt(), names,
-          usedBy.getOrDefault(nodeId, List.of())));
+          f.path("device").asBoolean(false), f.path("variables").asInt(), texts(f.path("names")),
+          override != null ? override : auto, auto, override != null, text(f, "rule"), text(f, "reason"),
+          texts(f.path("evidence")), usedBy.getOrDefault(nodeId, List.of())));
     }
-    return new FolderOptions(text(answer, "endpointUrl"), answer.path("discoveredAt").isNull(), folders);
+    return new FolderOptions(endpoint, answer.path("discoveredAt").isNull(), folders);
+  }
+
+  /**
+   * "Show as device", "Hide" and "Reset" in step 2: the user's category for one folder of a server, kept
+   * until it is reset. It changes the list only, never what is onboarded.
+   */
+  @Transactional
+  public void setFolderCategory(FolderCategory r) {
+    String endpoint = required(r.endpoint_url(), "endpoint_url").trim();
+    String nodeId = required(r.node_id(), "node_id");
+    String id = overrideId(endpoint, nodeId);
+    String category = blankToNull(r.category());
+    if (category == null) {
+      overrides.findById(id).ifPresent(overrides::delete);
+      log.info("Folder {} on {}: category back to automatic", nodeId, endpoint);
+      return;
+    }
+    if (!"DEVICE".equals(category) && !"SYSTEM".equals(category)) {
+      throw new IllegalArgumentException("category must be DEVICE, SYSTEM or null");
+    }
+    OpcuaFolderOverride override = new OpcuaFolderOverride();
+    override.setId(id);
+    override.setVdms_id(vdmsId);
+    override.setEndpoint_url(endpoint);
+    override.setNode_id(nodeId);
+    override.setCategory(category);
+    override.setTimestamp(NodeKeys.now());
+    overrides.save(override);
+    log.info("Folder {} on {}: category set to {}", nodeId, endpoint, category);
+  }
+
+  private String overrideId(String endpointUrl, String nodeId) {
+    return NodeKeys.of(vdmsId + "\n" + serverKey(endpointUrl) + "\n" + nodeId);
   }
 
   // endregion
@@ -456,6 +520,9 @@ public class OpcuaService {
     for (Map<String, Object> row : jdbc.queryForList("SELECT id, node_id, name, display_name, browse_path, data_type, "
         + "unit, is_active, value, status_code, source_timestamp, "
         + "JSON_VALUE(node_info, '$.description') AS description, "
+        + "JSON_EXTRACT(node_info, '$.stateLabels') AS state_labels, "
+        + "JSON_VALUE(node_info, '$.definition') AS definition, "
+        + "JSON_VALUE(node_info, '$.nameplate') AS nameplate, "
         + "JSON_VALUE(node_info, '$.euRange.low' RETURNING DOUBLE) AS eu_low, "
         + "JSON_VALUE(node_info, '$.euRange.high' RETURNING DOUBLE) AS eu_high, "
         + "COALESCE(JSON_VALUE(node_info, '$.userAccessLevel' RETURNING SIGNED), "
@@ -472,9 +539,11 @@ public class OpcuaService {
           (String) row.get("display_name"), (String) row.get("browse_path"), (String) row.get("data_type"),
           (String) row.get("unit"), number(row.get("eu_low")), number(row.get("eu_high")),
           writable ? "Read / Write" : "Read", writable, (String) row.get("description"),
+          parse((String) row.get("state_labels")), (String) row.get("definition"), "true".equals(row.get("nameplate")),
           Boolean.TRUE.equals(row.get("is_active")) || Integer.valueOf(1).equals(row.get("is_active")),
           value, status, sourceTimestamp));
     }
+    rows.sort(Comparator.comparing(VariableRow::nameplate)); // stable: by browse path within each half
     return new Variables(c.getId(), folder, values != null, error, rows);
   }
 
@@ -686,22 +755,24 @@ public class OpcuaService {
    * equal, the path must be equal apart from a trailing slash.
    */
   static boolean sameServer(String a, String b) {
-    if (a == null || b == null) {
-      return Objects.equals(a, b);
+    return Objects.equals(serverKey(a), serverKey(b));
+  }
+
+  /** One spelling for every endpoint URL that names the same server. */
+  private static String serverKey(String endpointUrl) {
+    if (endpointUrl == null) {
+      return null;
     }
+    String trimmed = endpointUrl.trim();
     try {
-      URI x = new URI(a.trim());
-      URI y = new URI(b.trim());
-      if (x.getHost() == null || y.getHost() == null) {
-        return a.trim().equalsIgnoreCase(b.trim());
+      URI uri = new URI(trimmed);
+      if (uri.getHost() != null && uri.getScheme() != null) {
+        return (uri.getScheme() + "://" + uri.getHost()).toLowerCase(Locale.ROOT) + ":" + uri.getPort() + path(uri);
       }
-      return x.getScheme() != null && x.getScheme().equalsIgnoreCase(y.getScheme())
-          && x.getHost().equalsIgnoreCase(y.getHost())
-          && x.getPort() == y.getPort()
-          && path(x).equals(path(y));
     } catch (URISyntaxException e) {
-      return a.trim().equalsIgnoreCase(b.trim());
+      // compared as text
     }
+    return trimmed.toLowerCase(Locale.ROOT);
   }
 
   private static String path(URI uri) {
@@ -760,6 +831,12 @@ public class OpcuaService {
   static String text(JsonNode node, String field) {
     JsonNode v = node == null ? null : node.path(field);
     return v == null || v.isMissingNode() || v.isNull() ? null : v.asText();
+  }
+
+  private static List<String> texts(JsonNode array) {
+    List<String> list = new ArrayList<>();
+    array.forEach(n -> list.add(n.asText()));
+    return list;
   }
 
   private static String required(String value, String name) {

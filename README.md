@@ -20,7 +20,7 @@ opcua-demo/
 ├── pom.xml                  parent (Java 21, Spring Boot 3.5, Milo 1.1.8)
 ├── demo-server/             OPC UA simulator (plain Spring Boot app, no web)
 ├── opcua-client/            the client: connection, discovery, subscription, handlers, REST/SSE, UI
-├── mock-vdms/               a stand-in VDMS: MySQL tables, dashboard (own parent: Spring Boot 3.2.2; see its README)
+├── mock-vdms/               a stand-in VDMS: folder onboarding, MySQL tables (own parent: Spring Boot 3.2.2; see its README)
 ├── docs/AUTO-DISCOVERY.md   how added/removed nodes are picked up at runtime
 ├── docs/HOW-IT-WORKS.md     the runtime logic: connection, discovery, NodeId changes, devices, filtering
 ├── docs/DEVICE-DETECTION.md what the standards say about devices, and how the client detects them
@@ -130,6 +130,9 @@ http://127.0.0.1:9090) is the page for it:
   variables directly under it (properties included; variables below a variable, such as EURange,
   are not), however deep it is. The form's server is read from the client; "Connect & find
   folders" reconnects the client only when the security or the user differ.
+* **The folder list is sorted:** folders of devices first, then those the server says nothing about.
+  Test data, memory buffers and nameplates are in a closed group, with the reason; "Show as device"
+  and "Hide" overrule that for good.
 * **Onboard variables:** the folder's variables with current value, unit, EU range, data type and
   access. The chosen ones become active `opcua_asset_attributes`; VDMS pushes them, and the client
   adds just those MonitoredItems to its one subscription and sends their readings to VDMS.
@@ -814,8 +817,8 @@ All JSON. NodeIds in paths must be **URL-encoded**
 | POST | `/api/vdms/connection` | VDMS has the client serve one of its configurations (`opcua_configuration`: one folder of a server): `configurationId`, `vdmsId`, `endpointUrl`, `securityPolicyUri`, `messageSecurityMode`, `userTokenType` (Anonymous or UserName), `username`, `password`, `dataUrl`. Several configurations are served at once over the one connection. Connects only when the client is not connected to that server; a push never changes the session's security or sign-in. Held in memory only |
 | GET | `/api/vdms/connection` | health for VDMS's `is_connected`: the session state and the configurations served (none after a restart: VDMS pushes again), each with `onServer`, `activePoints` and its handler's counters |
 | DELETE | `/api/vdms/connection?configurationId=` | stop serving the configuration (all of them without the parameter): its handler and claim go; the connection stays. An unknown configuration counts as success |
-| GET | `/api/vdms/folders` | the folders VDMS can onboard: every Object with Variables directly under it (properties included), with `path`, `displayName`, `typeDefinition`, `device`, the number of variables and up to 4 names. `discoveredAt` is null until the first discovery run ends |
-| GET | `/api/vdms/folder?nodeId=` | one folder as an asset with its variables as points (`nodeId`, `namespaceUri`, `browsePath` (the full path, through the folder), `name`, `dataType`, `unit`, `node_info` with AccessLevel as a number) and their current `values`. 404 for an unknown node, 400 for one that is not a folder |
+| GET | `/api/vdms/folders` | the folders VDMS can onboard: every Object with Variables directly under it (properties included), with `path`, `displayName`, `typeDefinition`, `device`, the number of variables and up to 4 names; and whether it holds the values of a device: `category` (`DEVICE`, `SYSTEM`, `METADATA` or `UNKNOWN`) with `rule`, `reason` and `evidence` (docs/DEVICE-DETECTION.md, section 8). `discoveredAt` is null until the first discovery run ends |
+| GET | `/api/vdms/folder?nodeId=` | one folder as an asset with its variables as points (`nodeId`, `namespaceUri`, `browsePath` (the full path, through the folder), `name`, `dataType`, `unit`, `node_info` with AccessLevel as a number, `stateLabels` such as `{"true": "Running"}`, `definition`, and `nameplate: true` for a property that only describes the device) and their current `values`. 404 for an unknown node, 400 for one that is not a folder |
 | GET | `/api/vdms/assets` | onboarding data for the whole server: assets (devices, or the parent node of points without one) with their points, each with `nodeId`, `namespaceUri`, `browsePath`, `name` and the edge schema's `node_info` (AccessLevel as a number, EventNotifier as a Boolean, BrowseName without the namespace index, the device nameplate as `deviceInfo`) |
 | PUT | `/api/vdms/points` | one configuration's active points: `{"configurationId": "...", "nodeIds": [...]}`. Their readings, and only theirs, are POSTed to its `dataUrl` by a handler named `vdms:<configurationId>` with headers `X-Configuration-Id` and `X-Vdms-Id` (batches as in section 12; the current values first). The points are claimed (owner `vdms:<configurationId>`), so they are monitored in `claimed` mode, while the client is on the configuration's server. Answers `accepted`, `unknown` and `notMonitored` (NodeId → StatusCode). 409 if the configuration is not served |
 | POST | `/api/vdms/write` | `{"configurationId", "nodeId", "value"}`: write an active point of that configuration. The value (text or JSON scalar) is converted to the variable's built-in type (Boolean, integers, Float, Double, String, DateTime, LocalizedText; arrays are refused). Answers `{nodeId, dataType, value, statusCode, good}`: `good=false` with the server's StatusCode, e.g. `Bad_NotWritable`. 409 if not served, 400 for a point that is not active or a value that does not fit |

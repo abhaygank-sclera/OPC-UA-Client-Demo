@@ -334,12 +334,15 @@ public final class DeviceIndex {
   }
 
   private static Member member(NodeSummary node, String relativeName, Map<String, NodeSummary> byId) {
-    Kind kind = kind(node);
-    boolean identification = kind == Kind.PROPERTY
-        && (DeviceClassifier.NAMEPLATE_NAMES.contains(name(node))
+    return new Member(node, relativeName, kind(node), isIdentification(node, byId));
+  }
+
+  /** A Property with a nameplate name, or one in an Identification group: it describes the device. */
+  static boolean isIdentification(NodeSummary node, Map<String, NodeSummary> byId) {
+    return kind(node) == Kind.PROPERTY
+        && (DeviceClassifier.isNameplateName(name(node))
             || node.parentNodeIds().stream().map(byId::get)
                 .anyMatch(p -> p != null && "Object".equals(p.nodeClass()) && "Identification".equals(name(p))));
-    return new Member(node, relativeName, kind, identification);
   }
 
   private static Map<String, NodeSummary> byId(Collection<NodeSummary> nodes) {

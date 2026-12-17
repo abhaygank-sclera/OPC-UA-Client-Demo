@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** The onboarding attributes of {@link SensorDefinition} and {@link NodeSummary}. */
@@ -25,7 +26,8 @@ class OnboardingAttributesTest {
     return new SensorDefinition(s.nodeId(), s.browseName(), s.displayName(), s.paths(), s.dataType(), s.dataTypeId(),
         s.valueKind(), s.typeDefinition(), s.typeDefinitionId(), s.engineeringUnits(), s.euRange(), s.accessLevel(),
         s.description(), s.detectionRule(), s.detectionReason(),
-        -1, null, List.of("CurrentRead"), 100.0, true, new EuRange(-100.0, 200.0));
+        -1, null, List.of("CurrentRead"), 100.0, true, new EuRange(-100.0, 200.0),
+        Map.of("true", "Running", "false", "Stopped"), "From the fan relay");
   }
 
   @Test
@@ -38,8 +40,12 @@ class OnboardingAttributesTest {
     assertThat(s.minimumSamplingInterval()).isNull();
     assertThat(s.historizing()).isNull();
     assertThat(s.instrumentRange()).isNull();
+    assertThat(s.stateLabels()).isNull();
+    assertThat(s.definition()).isNull();
     assertThat(s.withDetectionReason("other").detectionReason()).isEqualTo("other");
     assertThat(withOnboardingAttributes(s).withDetectionReason("other").historizing()).isTrue();
+    assertThat(withOnboardingAttributes(s).withDetectionReason("other").stateLabels()).containsEntry("true", "Running");
+    assertThat(withOnboardingAttributes(s).withAccessLevels(List.of(), List.of()).definition()).isEqualTo("From the fan relay");
   }
 
   @Test
@@ -83,6 +89,7 @@ class OnboardingAttributesTest {
     assertThat(json.get("identifierType").asText()).isEqualTo("String");
     assertThat(json.get("historizing").asBoolean()).isTrue();
     assertThat(json.get("instrumentRange").get("high").asDouble()).isEqualTo(200.0);
+    assertThat(json.get("stateLabels").get("false").asText()).isEqualTo("Stopped");
     assertThat(mapper.treeToValue(json, SensorDefinition.class)).as("identifierType is ignored when read").isEqualTo(s);
   }
 
@@ -91,7 +98,7 @@ class OnboardingAttributesTest {
   void aCacheEntryWithoutTheOnboardingAttributesStillLoads() throws Exception {
     ObjectNode json = mapper.valueToTree(sensor());
     json.remove(List.of("identifierType", "valueRank", "arrayDimensions", "userAccessLevel",
-        "minimumSamplingInterval", "historizing", "instrumentRange"));
+        "minimumSamplingInterval", "historizing", "instrumentRange", "stateLabels", "definition"));
 
     assertThat(mapper.treeToValue(json, SensorDefinition.class)).isEqualTo(sensor());
   }

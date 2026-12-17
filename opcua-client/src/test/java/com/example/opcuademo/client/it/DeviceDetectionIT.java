@@ -97,6 +97,13 @@ class DeviceDetectionIT {
 
     JsonNode valve = get("/api/devices/" + encode(DI + "DeviceSet/DemoValve"), HttpStatus.OK);
     assertThat(valve.get("device").get("detectedReason").asText()).isEqualTo("child of DI DeviceSet");
+
+    // The folders VDMS onboards from: a device marker makes them DEVICE.
+    Map<String, String> folders = new HashMap<>();
+    get("/api/vdms/folders", HttpStatus.OK).get("folders")
+        .forEach(f -> folders.put(f.get("nodeId").asText(), f.get("category").asText() + " " + f.get("rule").asText()));
+    assertThat(folders).containsEntry(DI + "Utilities/Meter7", "DEVICE DEVICE_MARKER")
+        .containsEntry(DI + "DeviceSet/DemoPump/ParameterSet", "DEVICE DEVICE_MARKER");
   }
 
   private static Map<String, String> rules(JsonNode list) {

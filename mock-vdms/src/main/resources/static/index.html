@@ -92,6 +92,12 @@ tr.done td{opacity:.55}
 .folder{display:flex;gap:12px;align-items:flex-start;text-align:left;width:100%;background:transparent;border:1px solid var(--hair);border-radius:8px;padding:12px;color:var(--ink)}
 .folder:hover{border-color:var(--control)}
 .folder.on{background:var(--brand-tint);border-color:var(--brand)}
+.frow{display:flex;gap:8px;align-items:center}
+.frow .folder{flex:1;min-width:0}
+.frow .btn{padding:5px 10px;font-size:12px;white-space:nowrap;flex:none}
+.group{display:flex;flex-direction:column;gap:8px}
+.group+.group{margin-top:8px}
+.ghead{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:13px}
 .radio{width:16px;height:16px;border-radius:50%;border:2px solid var(--control);flex:none;margin-top:2px}
 .folder.on .radio{border-color:var(--brand);background:var(--brand);box-shadow:inset 0 0 0 3px var(--brand-tint)}
 .list{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;padding-right:4px}
@@ -117,6 +123,7 @@ tr.done td{opacity:.55}
  * this mock's /api/opcua, which talks to the client:
  *   Add configuration, step 1   GET /client (prefill), POST /client/connect ("Connect & find folders")
  *                     step 2   GET /folders, POST /configurations (saves the folder and its variables, inactive)
+ *                              PUT /folders/category: "Show as device", "Hide", "Reset" (they only sort the list)
  *   Onboard variables          GET /configurations/{id}/variables (live values), POST .../variables/onboard
  *   Dials                      GET /configurations/{id}/assets: the readings the client sends to VDMS
  *   Write, Remove              POST /attributes/{id}/write, PUT /attributes/{id}/active
@@ -176,10 +183,13 @@ function outOfRange(p) {
   const n = num(p.value);
   return hasRange(p) && !isNaN(n) && (n < p.eu_low || n > p.eu_high);
 }
-/** The value as shown on a dial or in a table: Float and Double to 3 decimals, long text cut. */
+/** What the server says a state value means, e.g. "Running" for true; null without a label. */
+const stateLabel = (p) => (p.state_labels && Object.hasOwn(p.state_labels, asText(p.value)) ? p.state_labels[asText(p.value)] : null);
+/** The value as shown on a dial or in a table: Float and Double to 3 decimals, long text cut; a state with its label. */
 function shown(p, max) {
   let s = asText(p.value);
   if (s === null) return '–';
+  if (stateLabel(p)) s = `${stateLabel(p)} (${s})`;
   const cut = p.value_length !== undefined && p.value_length !== null && p.value_length > s.length;
   if ((p.data_type === 'Double' || p.data_type === 'Float') && isFinite(num(s))) s = fmtNum(num(s));
   return s.length > max || cut ? s.slice(0, max) + '…' : s;
@@ -210,7 +220,6 @@ function ring(p) {
 /* ---------- views ---------- */
 const searchIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b3b3b8" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>';
 const closeIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-const dashboardLink = '<a class="link" href="/dashboard.html">Dashboard</a>';
 
 function cfgInfo(c) {
   const f = c.folder;
@@ -239,7 +248,6 @@ function viewList() {
   else if (!S.configs.length) body = '<div class="empty"><b style="color:var(--ink);font-size:15px">No configurations yet</b><span>Add one folder of the OPC UA server the client is connected to, then onboard its variables.</span><button class="btn btn-primary" data-act="add">+ Add configuration</button></div>';
   else body = list.map((c) => `<button class="card cfg" data-act="open" data-id="${esc(c.id)}">${cfgInfo(c)}</button>`).join('') || '<div class="empty">No configurations match your search.</div>';
   return `<div class="topbar"><b style="font-weight:600">Sclera VDMS</b><span class="muted">/ Integrations /</span><b style="font-weight:600">OPC UA</b><span class="grow"></span>
-      ${dashboardLink}
       <label class="search">${searchIcon}<input id="q" data-model="q" value="${esc(S.q)}" placeholder="Search configurations or folders" aria-label="Search configurations"></label></div>
     <div class="wrap">
       <div class="row"><h1>OPC UA configurations</h1><span class="grow"></span><button class="btn btn-pill" data-act="add">+ Add configuration</button></div>
@@ -251,12 +259,12 @@ function viewList() {
 }
 
 function dial(p, folderName) {
-  const out = outOfRange(p), good = isGood(p);
+  const out = outOfRange(p), good = isGood(p), state = stateLabel(p);
   const flag = !good ? `<span class="tag bad">${esc(p.status_code.replace(/_.*/, ''))}</span>` : out ? '<span class="tag bad">Out of range</span>' : '';
   const aria = `${label(p)}: ${shown(p, 60)}${p.unit ? ' ' + p.unit : ''}${!good ? ', status ' + p.status_code : ''}${out ? ', out of range' : ''}`;
   return `<button class="circle" style="border-color:${ring(p)}" data-act="meta" data-id="${esc(p.id)}" aria-label="${esc(aria)}">
     <span class="g">${esc(folderName)}</span><span class="n">${esc(label(p))}</span><span class="g">Present value</span>
-    <span class="v">${esc(shown(p, 18))}</span><span class="g">${p.unit ? esc(p.unit) + ' · ' : ''}${esc(ago(p.timestamp || p.source_timestamp))}</span>${flag}</button>`;
+    <span class="v">${esc(state === null ? shown(p, 18) : state.length > 18 ? state.slice(0, 18) + '…' : state)}</span><span class="g">${state !== null ? esc(asText(p.value)) + ' · ' : p.unit ? esc(p.unit) + ' · ' : ''}${esc(ago(p.timestamp || p.source_timestamp))}</span>${flag}</button>`;
 }
 
 function viewDetail() {
@@ -275,7 +283,7 @@ function viewDetail() {
         <label class="search">${searchIcon}<input id="dq" data-model="dq" value="${esc(S.dq)}" placeholder="Search variables" aria-label="Search variables"></label></div>
       <div class="dials">${vars.map((p) => dial(p, folderName)).join('') || '<div class="muted">No variables match your search.</div>'}</div>`;
   }
-  return `<div class="topbar"><b style="font-weight:600">Sclera VDMS</b><span class="muted">/ Integrations /</span><button class="link" data-act="back">OPC UA</button><span class="muted">/</span><b style="font-weight:600">${esc(c.name)}</b><span class="grow"></span>${dashboardLink}</div>
+  return `<div class="topbar"><b style="font-weight:600">Sclera VDMS</b><span class="muted">/ Integrations /</span><button class="link" data-act="back">OPC UA</button><span class="muted">/</span><b style="font-weight:600">${esc(c.name)}</b></div>
     <div class="wrap">
       ${S.error ? `<div class="hint bad" role="alert">Not refreshed: ${esc(S.error)}</div>` : ''}
       <div class="card">${cfgInfo(c)}
@@ -303,6 +311,40 @@ function clientNote(f) {
   }
   return `<div class="hint">${there}. A configuration uses that server; to use another, connect the client to it in its own page.
     Connecting with other security or another user reconnects the client, for every configuration on this server.</div>`;
+}
+
+/** Folders of devices first; what the client took for test data, memory or a nameplate is closed, not gone. */
+const FOLDER_GROUPS = [
+  ['devices', 'Devices', 'hold the values of a device or of a part of one'],
+  ['unclassified', 'Unclassified', 'the server does not say whether these are devices'],
+  ['other', 'Other folders', 'test data, memory, server internals and nameplates']
+];
+const groupOf = (x) => (x.category === 'DEVICE' ? 'devices' : x.category === 'SYSTEM' || x.category === 'METADATA' ? 'other' : 'unclassified');
+
+function folderGroups(f, list, seen, searching) {
+  return FOLDER_GROUPS.map(([id, title, hint]) => {
+    const all = list.filter((x) => groupOf(x) === id);
+    if (!all.length) return '';
+    // A closed group still shows the folder that is chosen and those in use; a search looks into it.
+    const closed = id === 'other' && !searching && !f.showOther;
+    const rows = closed ? all.filter((x) => x.node_id === f.folder || x.configured_by.length) : all;
+    const name = `${title} (${all.length})`;
+    const head = id === 'other' && !searching
+      ? `<button class="link" id="otherToggle" data-act="toggleOther" aria-expanded="${!closed}">${closed ? '▸' : '▾'} ${name}</button>`
+      : `<b style="font-weight:600">${name}</b>`;
+    return `<div class="group" role="group" aria-label="${title}"><div class="ghead">${head}<span class="muted small">${hint}${closed && rows.length ? ` · ${rows.length} shown` : ''}</span></div>${rows.map((x) => folderRow(f, x, seen)).join('')}</div>`;
+  }).join('');
+}
+
+function folderRow(f, x, seen) {
+  const on = f.folder === x.node_id, group = groupOf(x);
+  const others = x.configured_by.filter((u) => u.id !== f.id);
+  const why = x.overridden ? `Set by a user. Automatic: ${x.auto_category}${x.reason ? ', ' + x.reason : ''}` : x.reason;
+  const act = (category, text) => `<button class="btn" data-act="${category}" data-id="${esc(x.node_id)}" aria-label="${esc(text + ': ' + x.path)}" ${f.categoryBusy ? 'disabled' : ''}>${text}</button>`;
+  return `<div class="frow"><button class="folder ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-act="chooseFolder" data-id="${esc(x.node_id)}" title="${esc([why, ...(x.evidence || [])].filter(Boolean).join('\n'))}"><span class="radio"></span>
+      <span style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1">${crumbs(parts(x.path))}<span class="muted small">${x.variables} variable${x.variables === 1 ? '' : 's'} · ${esc(x.names.join(', '))}${x.variables > x.names.length ? '…' : ''}</span>${why && (group !== 'devices' || x.overridden) ? `<span class="muted small">${esc(why)}</span>` : ''}${seen[x.path] > 1 ? `<span class="muted small mono">${esc(x.node_id)}</span>` : ''}</span>
+      ${others.length ? `<span class="tag ok" title="${esc('Used by ' + others.map((u) => u.name).join(', '))}">Configured</span>` : ''}</button>
+    ${x.overridden ? act('folderAuto', 'Reset') : (group !== 'devices' ? act('folderDevice', 'Show as device') : '') + (group !== 'other' ? act('folderHide', 'Hide') : '')}</div>`;
 }
 
 function viewForm() {
@@ -337,12 +379,7 @@ function viewForm() {
     all.forEach((x) => { seen[x.path] = (seen[x.path] || 0) + 1; });
     body = `<div class="row"><span class="muted small">Only folders that directly contain values are listed, however deep they are in the server tree: ${all.length} on <span class="mono">${esc(f.folders.endpoint_url)}</span>.</span><span class="grow"></span>
         <label class="search" style="min-width:220px">${searchIcon}<input id="fq" data-model="form.fq" value="${esc(f.fq)}" placeholder="Filter folders" aria-label="Filter folders"></label></div>
-      <div class="list" id="folderList" role="radiogroup" aria-label="Folders with values">${list.map((x) => {
-        const others = x.configured_by.filter((u) => u.id !== f.id);
-        return `<button class="folder ${f.folder === x.node_id ? 'on' : ''}" role="radio" aria-checked="${f.folder === x.node_id}" data-act="chooseFolder" data-id="${esc(x.node_id)}"><span class="radio"></span>
-          <span style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1">${crumbs(parts(x.path))}<span class="muted small">${x.variables} variable${x.variables === 1 ? '' : 's'} · ${esc(x.names.join(', '))}${x.variables > x.names.length ? '…' : ''}${x.device ? ' · device' : ''}</span>${seen[x.path] > 1 ? `<span class="muted small mono">${esc(x.node_id)}</span>` : ''}</span>
-          ${others.length ? `<span class="tag ok" title="${esc('Used by ' + others.map((u) => u.name).join(', '))}">Configured</span>` : ''}</button>`;
-      }).join('') || `<div class="muted">${all.length ? 'No folders match.' : 'The client found no folders with values on this server.'}</div>`}</div>
+      <div class="list" id="folderList" role="radiogroup" aria-label="Folders with values">${list.length ? folderGroups(f, list, seen, !!q) : `<div class="muted">${all.length ? 'No folders match.' : 'The client found no folders with values on this server.'}</div>`}</div>
       ${edit && f.folder !== f.origFolder ? '<div class="err">Changing the folder removes the variables onboarded from the old folder.</div>' : ''}
       ${f.error ? `<div class="err" role="alert">${esc(f.error)}</div>` : ''}
       <div class="row"><button class="btn" data-act="toStep1">← Back</button><span class="grow"></span><button class="btn" data-act="closeForm">Cancel</button><button class="btn btn-primary" data-act="saveForm" ${f.folder && !f.busy ? '' : 'disabled'}>${f.busy ? 'Saving…' : edit ? 'Save' : 'Save configuration'}</button></div>`;
@@ -370,7 +407,7 @@ function viewPick() {
       ${rows.map((v) => {
         const s = !!p.sel[v.id];
         return `<tr class="${v.is_active ? 'done' : s ? 'sel' : ''}"><td>${v.is_active ? '<span class="tag ok">Onboarded</span>' : `<button class="check ${s ? 'on' : ''}" data-act="pickOne" data-id="${esc(v.id)}" aria-pressed="${s}" aria-label="Select ${esc(label(v))}">${s ? '✓' : ''}</button>`}</td>
-        <td style="font-weight:600">${esc(label(v))}</td><td class="mono val">${esc(shown(v, 48))}${v.status_code && !isGood(v) ? ` <span class="tag bad">${esc(v.status_code)}</span>` : ''}</td><td class="muted">${esc(v.unit || '–')}</td><td class="muted">${esc(range(v))}</td><td class="muted">${esc(v.data_type || '–')}</td><td><span class="tag ${v.writable ? 'rw' : 'r'}">${v.writable ? 'Read/Write' : 'Read'}</span></td></tr>`;
+        <td style="font-weight:600">${esc(label(v))}${v.nameplate ? ' <span class="tag r" title="Describes the device, not a value of it">Nameplate</span>' : ''}</td><td class="mono val">${esc(shown(v, 48))}${v.status_code && !isGood(v) ? ` <span class="tag bad">${esc(v.status_code)}</span>` : ''}</td><td class="muted">${esc(v.unit || '–')}</td><td class="muted">${esc(range(v))}</td><td class="muted">${esc(v.data_type || '–')}</td><td><span class="tag ${v.writable ? 'rw' : 'r'}">${v.writable ? 'Read/Write' : 'Read'}</span></td></tr>`;
       }).join('') || '<tr><td colspan="7" class="muted" style="padding:20px 16px">No variables match.</td></tr>'}
     </tbody></table></div>`;
   }
@@ -392,13 +429,15 @@ function viewMeta() {
   const value = asText(p.value);
   const cut = value !== null && p.value_length > value.length;
   const m = [
-    ['Value', `<span class="mono" style="font-size:16px;font-weight:600">${esc(value === null ? '–' : value + (cut ? '…' : ''))} ${esc(p.unit || '')}</span>${cut ? `<span class="muted small">${p.value_length} characters; the dashboard has all of it</span>` : ''}`],
+    ['Value', `<span class="mono" style="font-size:16px;font-weight:600">${esc(value === null ? '–' : stateLabel(p) ? `${stateLabel(p)} (${value})` : value + (cut ? '…' : ''))} ${esc(p.unit || '')}</span>${cut ? `<span class="muted small">${p.value_length} characters, shortened here. <a class="link" href="/api/opcua/attributes/${enc(p.id)}" target="_blank" rel="noopener">Open the full value</a></span>` : ''}`],
     ['Status', `<span style="color:${good ? 'var(--success)' : 'var(--danger)'}">${esc(statusText)}</span>${out ? ' <span class="tag rw">Out of range</span>' : ''}`],
     ['Source timestamp', fmtTime(p.source_timestamp)],
     ['Data type', esc(p.data_type || '–')], ['Engineering unit', esc(p.unit || '–')], ['EU range', esc(range(p))],
     ['Access', p.writable ? 'Read / Write' : 'Read'], ['Description', esc(p.description || '–')], ['Stored by VDMS', fmtTime(p.timestamp)],
     ['Node Id', `<span class="mono small">${esc(p.node_id)}</span>`],
     ['Browse path', `<span class="mono small">${esc(p.browse_path || '–')}</span>`],
+    ...(p.state_labels ? [['States', esc(Object.entries(p.state_labels).map(([v, l]) => `${v} = ${l}`).join(', '))]] : []),
+    ...(p.definition ? [['Definition', esc(p.definition)]] : []),
     ['Configuration', esc(c.name)]];
   return `<div class="scrim" data-act="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt" style="max-width:820px">
     <div class="row"><h2 id="mt">${esc(label(p))}</h2><span class="grow"></span><button class="link" data-act="closeMeta" aria-label="Close" style="padding:6px">${closeIcon}</button></div>
@@ -461,7 +500,7 @@ async function loop() {
 
 /* ---------- step 1: the client's connection ---------- */
 const blankForm = () => ({ id: null, step: 1, client: null, name: '', endpoint: '', mode: 'None', policy: 'Basic256Sha256', auth: 'Anonymous', user: '', pass: '', origUser: '', hasPassword: false,
-  folder: null, origFolder: null, folders: null, fq: '', error: '', progress: '', busy: false });
+  folder: null, origFolder: null, folders: null, fq: '', showOther: false, categoryBusy: false, error: '', progress: '', busy: false });
 const settingsOf = (f) => ({
   endpoint_url: f.endpoint,
   security_policy_uri: POLICY_URI + (f.mode === 'None' ? 'None' : f.policy),
@@ -531,6 +570,23 @@ async function openPick() {
   render();
 }
 
+/** The user's category for one folder of the server; null goes back to the client's own result. */
+async function setCategory(nodeId, category) {
+  const f = S.form, x = f.folders.folders.find((y) => y.node_id === nodeId);
+  f.error = '';
+  f.categoryBusy = true;
+  render();
+  try {
+    await api('/api/opcua/folders/category', 'PUT', { endpoint_url: f.folders.endpoint_url, node_id: nodeId, category });
+    x.overridden = category !== null;
+    x.category = category || x.auto_category;
+  } catch (e) {
+    f.error = 'Not changed: ' + e.message;
+  }
+  f.categoryBusy = false;
+  if (S.form === f) render();
+}
+
 const A = {
   add: () => {
     const f = blankForm();
@@ -595,6 +651,10 @@ const A = {
     if (S.form === f) render();
   },
   chooseFolder: (id) => { S.form.folder = id; render(); },
+  toggleOther: () => { S.form.showOther = !S.form.showOther; render(); },
+  folderDevice: (id) => setCategory(id, 'DEVICE'),
+  folderHide: (id) => setCategory(id, 'SYSTEM'),
+  folderAuto: (id) => setCategory(id, null),
   saveForm: async () => {
     const f = S.form;
     f.busy = true;

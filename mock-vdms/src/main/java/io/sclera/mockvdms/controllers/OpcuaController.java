@@ -9,6 +9,7 @@ import io.sclera.mockvdms.service.OpcuaService.ClientConnection;
 import io.sclera.mockvdms.service.OpcuaService.ClientSettings;
 import io.sclera.mockvdms.service.OpcuaService.ConfigurationRequest;
 import io.sclera.mockvdms.service.OpcuaService.ConfigurationView;
+import io.sclera.mockvdms.service.OpcuaService.FolderCategory;
 import io.sclera.mockvdms.service.OpcuaService.FolderOptions;
 import io.sclera.mockvdms.service.OpcuaService.Result;
 import io.sclera.mockvdms.service.OpcuaService.Variables;
@@ -37,7 +38,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * The mock VDMS's OPC UA API: the onboarding page ({@code index.html}) and the dashboard use it, and
+ * The mock VDMS's OPC UA API: the onboarding page ({@code index.html}) uses it, and
  * the client sends its readings to {@code POST /data}.
  */
 @RestController
@@ -76,10 +77,17 @@ public class OpcuaController {
     return service.connectClient(settings);
   }
 
-  /** Step 2: the folders with values on the client's server. */
+  /** Step 2: the folders with values on the client's server, each with its category. */
   @GetMapping("/folders")
   public FolderOptions folders() {
     return service.folders();
+  }
+
+  /** The user's category for one folder: {@code {"endpoint_url", "node_id", "category": "DEVICE" | "SYSTEM" | null}}. */
+  @PutMapping("/folders/category")
+  public ResponseEntity<Void> folderCategory(@RequestBody FolderCategory request) {
+    service.setFolderCategory(request);
+    return ResponseEntity.noContent().build();
   }
 
   // endregion
@@ -87,8 +95,8 @@ public class OpcuaController {
   // region configurations
 
   /**
-   * The configurations with status, folder and counts. {@code current} is the first Online one (the
-   * dashboard opens it), {@code client} what the client reported at the last health check.
+   * The configurations with status, folder and counts. {@code current} is the first Online one,
+   * {@code client} what the client reported at the last health check.
    */
   @GetMapping("/configurations")
   public Map<String, Object> configurations() {
@@ -162,6 +170,8 @@ public class OpcuaController {
             + "LEFT(value, " + VALUE_PREVIEW + ") AS value, CHAR_LENGTH(value) AS value_length, status_code, "
             + "source_timestamp, timestamp, is_active, "
             + "JSON_VALUE(node_info, '$.description') AS description, "
+            + "JSON_EXTRACT(node_info, '$.stateLabels') AS state_labels, "
+            + "JSON_VALUE(node_info, '$.definition') AS definition, "
             + "JSON_VALUE(node_info, '$.euRange.low' RETURNING DOUBLE) AS eu_low, "
             + "JSON_VALUE(node_info, '$.euRange.high' RETURNING DOUBLE) AS eu_high, "
             + "COALESCE(JSON_VALUE(node_info, '$.userAccessLevel' RETURNING SIGNED), "
@@ -183,6 +193,8 @@ public class OpcuaController {
           p.put("timestamp", rs.getObject("timestamp"));
           p.put("is_active", rs.getBoolean("is_active"));
           p.put("description", rs.getString("description"));
+          p.put("state_labels", parse(rs.getString("state_labels")));
+          p.put("definition", rs.getString("definition"));
           p.put("eu_low", rs.getObject("eu_low"));
           p.put("eu_high", rs.getObject("eu_high"));
           // CurrentWrite (bit 1) of UserAccessLevel, else of AccessLevel

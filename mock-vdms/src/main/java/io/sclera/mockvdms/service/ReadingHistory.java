@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 
 /**
- * The last readings of each numeric or Boolean point, for the dashboard's trend lines. Kept in
+ * The last readings of each numeric or Boolean point, for the history endpoints. Kept in
  * memory only: the schema stores the last value per point, not a history, so this starts empty
  * when the mock VDMS starts.
  */

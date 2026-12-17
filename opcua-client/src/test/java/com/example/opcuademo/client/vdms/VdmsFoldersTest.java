@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.example.opcuademo.client.connection.OpcUaConnectionManager;
 import com.example.opcuademo.client.device.DeviceService;
+import com.example.opcuademo.client.device.FolderClassifier;
 import com.example.opcuademo.client.discovery.NodeAttributeReader;
 import com.example.opcuademo.client.discovery.NodeRegistry;
 import com.example.opcuademo.client.discovery.OnDemandSensors;
@@ -49,7 +50,9 @@ class VdmsFoldersTest {
 
   @Test
   void onlyObjectsWithVariablesDirectlyUnderThemAreFolders() {
-    List<FolderSummary> folders = VdmsFolders.folders(nodes, Set.of("Boilers/Boiler1/LI"));
+    List<FolderSummary> folders = VdmsFolders.folders(nodes, Set.of("Boilers/Boiler1/LI"), Map.of(
+        "Boilers/Boiler1/LI", new FolderClassifier.Result(FolderClassifier.Category.DEVICE,
+            FolderClassifier.Rule.TYPED_ASSEMBLY, "Part of Boiler1", List.of("seen"))));
 
     assertThat(folders).extracting(FolderSummary::nodeId)
         .as("by path; Boilers, Boiler1 and the pipe hold no values directly; a Variable is never a folder")
@@ -58,15 +61,18 @@ class VdmsFoldersTest {
     assertThat(fc.variables()).as("properties count, and a variable shared by two folders is in both").isEqualTo(4);
     assertThat(fc.names()).hasSize(4).contains("Measurement", "Shared");
     assertThat(fc.device()).isFalse();
+    assertThat(fc.category()).as("a folder without a category is still listed").isEqualTo(FolderClassifier.Category.UNKNOWN);
     FolderSummary li = folders.get(1);
     assertThat(li.variables()).as("EURange is metadata of Output, not a value of LI").isEqualTo(2);
     assertThat(li.device()).isTrue();
     assertThat(li.path()).isEqualTo("Objects/Boilers/Boiler1/LI");
+    assertThat(li.category()).isEqualTo(FolderClassifier.Category.DEVICE);
+    assertThat(li.reason()).isEqualTo("Part of Boiler1");
   }
 
   @Test
   void anEmptyInventoryHasNoFolders() {
-    assertThat(VdmsFolders.folders(List.of(), Set.of())).isEmpty();
+    assertThat(VdmsFolders.folders(List.of(), Set.of(), Map.of())).isEmpty();
   }
 
   /**

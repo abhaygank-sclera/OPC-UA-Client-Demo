@@ -26,6 +26,7 @@ import com.example.opcuademo.client.model.SensorReading;
 import com.example.opcuademo.client.subscription.ReadingStore;
 import com.example.opcuademo.client.subscription.SensorSubscriptionService;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -121,7 +122,8 @@ public class DeviceService {
   /** The device a variable belongs to; a part's variables belong to the part, not to its parent. */
   public record DeviceRef(String nodeId, String displayName, String path) {}
 
-  private record Cached(Instant discoveredAt, ObjectTypeTree tree, DeviceIndex index) {}
+  private record Cached(
+      Instant discoveredAt, ObjectTypeTree tree, DeviceIndex index, Map<String, FolderClassifier.Result> folders) {}
 
   private final NodeRegistry nodes;
   private final SensorRegistry sensors;
@@ -240,6 +242,14 @@ public class DeviceService {
     return map;
   }
 
+  /**
+   * Whether each Object with Variables directly under it holds the values of a device, by its NodeId
+   * (see {@link FolderClassifier}); from the same cache as the devices.
+   */
+  public Map<String, FolderClassifier.Result> folderCategories() {
+    return indexed().folders();
+  }
+
   // region index
 
   /** The device index of the current inventory, rebuilt after each discovery run or type tree change. */
@@ -255,12 +265,24 @@ public class DeviceService {
       return current;
     }
     DeviceIndex.ObjectKinds kinds = kinds(tree);
+    Collection<NodeSummary> inventory = nodes.all();
     DeviceIndex index = detection == DeviceDetection.STRUCTURE
-        ? DeviceIndex.build(nodes.all(), kinds)
-        : DeviceIndex.build(nodes.all(), kinds, classifier);
-    current = new Cached(discoveredAt, tree, index);
+        ? DeviceIndex.build(inventory, kinds)
+        : DeviceIndex.build(inventory, kinds, classifier);
+    current = new Cached(discoveredAt, tree, index, classifyFolders(inventory, index, kinds));
     cached = current;
     return current;
+  }
+
+  /** Sorts the list VDMS onboards from; a failure there must not take the devices with it. */
+  private static Map<String, FolderClassifier.Result> classifyFolders(
+      Collection<NodeSummary> inventory, DeviceIndex index, DeviceIndex.ObjectKinds kinds) {
+    try {
+      return FolderClassifier.classify(inventory, index, kinds);
+    } catch (RuntimeException e) {
+      log.warn("Folders not classified, all of them count as UNKNOWN: {}", e.toString(), e);
+      return Map.of();
+    }
   }
 
   /**

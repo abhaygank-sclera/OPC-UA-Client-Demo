@@ -38,7 +38,8 @@ class VdmsOnboardingTest {
         "AnalogItemType", "i=2368", new EngineeringUnitsInfo("°C", "degree Celsius", 4408, "http://www.opcfoundation.org/UA/units/un/cefact"),
         new EuRange(-50.0, 150.0), List.of("CurrentRead", "CurrentWrite"), "Supply temperature",
         DetectionRule.TYPE_DEFINITION, "AnalogItemType",
-        -1, null, List.of("CurrentRead"), 100.0, true, new EuRange(-100.0, 200.0));
+        -1, null, List.of("CurrentRead"), 100.0, true, new EuRange(-100.0, 200.0), Map.of("0", "Off", "1", "Auto"),
+        "Average of three probes");
   }
 
   private static NodeSummary node(String id, String browseName, String nodeClass, String path, String parent,
@@ -112,7 +113,24 @@ class VdmsOnboardingTest {
         .containsEntry("historizing", true)
         .containsEntry("engineeringUnits", Map.of("unitId", 4408, "displayName", "°C"))
         .containsEntry("euRange", Map.of("low", -50.0, "high", 150.0))
-        .containsEntry("instrumentRange", Map.of("low", -100.0, "high", 200.0));
+        .containsEntry("instrumentRange", Map.of("low", -100.0, "high", 200.0))
+        .containsEntry("stateLabels", Map.of("0", "Off", "1", "Auto"))
+        .containsEntry("definition", "Average of three probes")
+        .doesNotContainKey("nameplate");
+  }
+
+  @Test
+  void onlyANameplatePropertyIsMarkedAsOne() {
+    assertThat(VdmsOnboarding.point(typed("Manufacturer", "PropertyType"), null).nodeInfo()).containsEntry("nameplate", true);
+    assertThat(VdmsOnboarding.point(typed("SetPoint", "PropertyType"), null).nodeInfo())
+        .as("a Property that is a value").doesNotContainKey("nameplate");
+    assertThat(VdmsOnboarding.point(typed("Manufacturer", "BaseDataVariableType"), null).nodeInfo())
+        .as("a data variable with a nameplate name").doesNotContainKey("nameplate");
+  }
+
+  private static SensorDefinition typed(String name, String type) {
+    return new SensorDefinition(NS + name, "2:" + name, name, List.of("Objects/Pump/" + name), "String", "i=12", null,
+        type, null, null, null, List.of(), null, DetectionRule.ON_DEMAND, "asked for");
   }
 
   @Test

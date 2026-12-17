@@ -686,6 +686,18 @@ No code change is needed:
   value) makes discovery record events, alarms and state machines again; the Server object, Types
   and Views stay skipped either way.
 
+### 6.8 Folders for VDMS
+
+`GET /api/vdms/folders` lists every Object with Variables directly under it. Device detection is too
+generous to sort that list (rule 6 takes test data for devices), so `FolderClassifier` gives each
+folder a `category` with `rule`, `reason` and `evidence`: `DEVICE`, `SYSTEM` (test data, memory, alarms),
+`METADATA` (a nameplate) or `UNKNOWN`. The rules are in
+[DEVICE-DETECTION.md, section 8](DEVICE-DETECTION.md#8-which-folders-hold-device-values).
+
+The result is computed and cached with the device index (6.1), so it follows every discovery run. If it
+fails, every folder is `UNKNOWN` and the devices are not affected. Nothing else reads it: monitoring,
+forwarding and writing do not depend on it.
+
 ---
 
 ## 7. Per-sensor handlers

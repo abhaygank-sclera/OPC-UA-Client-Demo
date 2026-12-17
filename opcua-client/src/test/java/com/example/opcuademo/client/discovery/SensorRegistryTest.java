@@ -9,6 +9,7 @@ import com.example.opcuademo.client.model.ValueKind;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class SensorRegistryTest {
@@ -64,7 +65,7 @@ class SensorRegistryTest {
         cached.paths(), cached.dataType(), cached.dataTypeId(), cached.valueKind(), cached.typeDefinition(),
         cached.typeDefinitionId(), cached.engineeringUnits(), cached.euRange(), cached.accessLevel(),
         cached.description(), cached.detectionRule(), cached.detectionReason(),
-        -1, null, List.of("CurrentRead"), 100.0, false, null);
+        -1, null, List.of("CurrentRead"), 100.0, false, null, Map.of("true", "On", "false", "Off"), null);
 
     SensorRegistry.Diff diff = registry.replaceAll(List.of(read), "rescan");
 

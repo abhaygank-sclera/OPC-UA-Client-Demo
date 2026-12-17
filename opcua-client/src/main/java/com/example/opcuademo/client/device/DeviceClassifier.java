@@ -250,6 +250,11 @@ public final class DeviceClassifier {
     return Optional.empty();
   }
 
+  /** A Property name of DI's nameplate interfaces, e.g. Manufacturer or SerialNumber. */
+  public static boolean isNameplateName(String name) {
+    return name != null && NAMEPLATE_NAMES.contains(name);
+  }
+
   /** ParameterSet, MethodSet, SignalSet, Identification: groups of the device above them. */
   boolean isContainer(NodeSummary object) {
     return CONTAINERS.contains(DeviceIndex.name(object));

@@ -21,7 +21,8 @@ and turns it into a detection algorithm, which this client implements.
 * [5. Applied to the servers in this project](#5-applied-to-the-servers-in-this-project)
 * [6. Limits](#6-limits)
 * [7. Implementation in this client](#7-implementation-in-this-client)
-* [8. Sources](#8-sources)
+* [8. Which folders hold device values](#8-which-folders-hold-device-values)
+* [9. Sources](#9-sources)
 
 ---
 
@@ -469,7 +470,56 @@ Section 6 lists the cases no rule covers.
 
 ---
 
-## 8. Sources
+## 8. Which folders hold device values
+
+VDMS onboards **folders**: Objects with Variables directly under them. On many servers most of them
+have nothing to do with a device. On the OPC Foundation sample server 14 of 28 hold test data or
+memory buffers. Sections 4 to 7 do not tell them apart: rule 6 takes any vendor type that owns
+variables, so `Data/Static/Scalar` (ScalarValueObjectType) is a "device" there.
+
+`device/FolderClassifier.java` therefore sorts the folders, for the list in VDMS only. The first rule
+that matches wins:
+
+| # | `rule` | Test | `category` |
+|---|---|---|---|
+| 1 | `EXCLUDED` | It is, or is inside, an event, condition, state machine or `opcua.devices.exclude-paths` | `SYSTEM` |
+| 2 | `NAMEPLATE_ONLY` | Every variable is a nameplate Property, e.g. an `Identification` folder | `METADATA` |
+| 3 | `DEVICE_MARKER` | Its device, or one above it, was found by one of the rules 0 to 5 | `DEVICE` |
+| 4 | `DATA_TYPE_NAMES` | At least 3 data variables, **all** named as an OPC UA data type, `Value` behind it or not: `Int32`, `DoubleValue` | `SYSTEM` |
+| 4 | `ADDRESS_NAMES` | At least 3 data variables, **all** named as a memory address: 6 or more hexadecimal digits with a 0 to 9 among them | `SYSTEM` |
+| 5 | `TYPED_ASSEMBLY` | Its device has a vendor type and is a part (HasComponent) of a larger vendor-typed device, or has such parts | `DEVICE` |
+| 6 | `NONE` | Anything else, a vendor type on its own included | `UNKNOWN` |
+
+* The **device of a folder** is the Object itself when it is one, else the devices its variables
+  belong to (a folder inside a device); all of them must pass.
+* **Parts** may sit below folders and plain Objects that are components themselves: the sample
+  server's `PipeX001` is a folder type between `Boiler #1` and `FTX001`. A part that is only
+  organized does not count.
+* **Rule 4 looks at data variables only.** Test and memory objects carry Properties of their own
+  (`SimulationActive`, `StartAddress`). Units and ranges decide nothing: the sample server's test
+  data has both.
+* **No folder name decides anything**, and `UNKNOWN` is shown, not hidden: the demo server's `AHU1`
+  and a lone `MyDevice` are real devices with no marker.
+* Every result has a `reason`, and `evidence` with what else is known.
+
+**It only sorts a list.** What is monitored, forwarded and written never depends on it, so a new result
+cannot stop a variable that is onboarded. A user can overrule it per folder in VDMS ("Show as
+device", "Hide"); VDMS stores that.
+
+Limits:
+
+* A gateway that names real tags by register (`400001`, `400002`, …) matches `ADDRESS_NAMES`. Use
+  "Show as device", or for many folders `opcua.devices.paths`: rule 3 comes first.
+* Until the ObjectTypeTree is read (the first minute or two on a slow server), alarms and state
+  machines are still in the inventory. They are `EXCLUDED` by their type names, and gone after the
+  next discovery run.
+
+Tests: `FolderClassifierTest`, each rule and the sample server's whole inventory
+(`sample-server-nodes.json`, taken on 2026-12-17) with the exact result of every folder.
+
+---
+
+## 9. Sources
 
 All read on [reference.opcfoundation.org](https://reference.opcfoundation.org/) (v1.05 core
 specifications) and the OPC Foundation's GitHub repository.

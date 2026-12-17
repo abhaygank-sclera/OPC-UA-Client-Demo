@@ -1,13 +1,16 @@
 package com.example.opcuademo.client.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A Variable that discovery classified as a sensor, with the metadata needed to subscribe to it and
  * to display it.
  *
- * <p>The last six components are onboarding attributes: they describe the Variable to an
+ * <p>The last eight components are onboarding attributes: they describe the Variable to an
  * application that stores it (e.g. an edge's point list), and nothing in this client acts on them.
  * Each is null when it was not read: when the server does not support it, the read failed, or the
  * definition comes from a discovery cache written before these attributes were read.
@@ -24,6 +27,9 @@ import java.util.List;
  *     every change, -1: it cannot say)
  * @param historizing whether the server keeps a history of the value
  * @param instrumentRange the range the instrument can measure (InstrumentRange property)
+ * @param stateLabels what the values mean, by the value as text: {@code {"true": "Running", "false": "Stopped"}}
+ *     (TrueState and FalseState) or {@code {"0": "Off", "1": "Auto"}} (EnumValues, else EnumStrings)
+ * @param definition how the value is produced, in the vendor's words (Definition property)
  */
 public record SensorDefinition(
     String nodeId,
@@ -46,13 +52,16 @@ public record SensorDefinition(
     List<String> userAccessLevel,
     Double minimumSamplingInterval,
     Boolean historizing,
-    EuRange instrumentRange) {
+    EuRange instrumentRange,
+    Map<String, String> stateLabels,
+    String definition) {
 
   public SensorDefinition {
     paths = paths == null ? List.of() : List.copyOf(paths);
     accessLevel = accessLevel == null ? List.of() : List.copyOf(accessLevel);
     arrayDimensions = arrayDimensions == null ? null : List.copyOf(arrayDimensions);
     userAccessLevel = userAccessLevel == null ? null : List.copyOf(userAccessLevel);
+    stateLabels = stateLabels == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(stateLabels));
   }
 
   /** A definition without onboarding attributes. */
@@ -74,21 +83,23 @@ public record SensorDefinition(
       String detectionReason) {
     this(nodeId, browseName, displayName, paths, dataType, dataTypeId, valueKind, typeDefinition, typeDefinitionId,
         engineeringUnits, euRange, accessLevel, description, detectionRule, detectionReason,
-        null, null, null, null, null, null);
+        null, null, null, null, null, null, null, null);
   }
 
   /** The same sensor with another detection reason. */
   public SensorDefinition withDetectionReason(String reason) {
     return new SensorDefinition(nodeId, browseName, displayName, paths, dataType, dataTypeId, valueKind, typeDefinition,
         typeDefinitionId, engineeringUnits, euRange, accessLevel, description, detectionRule, reason,
-        valueRank, arrayDimensions, userAccessLevel, minimumSamplingInterval, historizing, instrumentRange);
+        valueRank, arrayDimensions, userAccessLevel, minimumSamplingInterval, historizing, instrumentRange, stateLabels,
+        definition);
   }
 
   /** The same sensor with these AccessLevel and UserAccessLevel flags. */
   public SensorDefinition withAccessLevels(List<String> access, List<String> userAccess) {
     return new SensorDefinition(nodeId, browseName, displayName, paths, dataType, dataTypeId, valueKind, typeDefinition,
         typeDefinitionId, engineeringUnits, euRange, access, description, detectionRule, detectionReason,
-        valueRank, arrayDimensions, userAccess, minimumSamplingInterval, historizing, instrumentRange);
+        valueRank, arrayDimensions, userAccess, minimumSamplingInterval, historizing, instrumentRange, stateLabels,
+        definition);
   }
 
   /**
@@ -100,7 +111,7 @@ public record SensorDefinition(
         node.path() == null ? paths : List.of(node.path()), dataType, dataTypeId, valueKind, node.typeDefinition(),
         node.typeDefinitionId(), engineeringUnits, euRange, accessLevel, node.description(), detectionRule,
         detectionReason, valueRank, arrayDimensions, userAccessLevel, minimumSamplingInterval, historizing,
-        instrumentRange);
+        instrumentRange, stateLabels, definition);
   }
 
   /**

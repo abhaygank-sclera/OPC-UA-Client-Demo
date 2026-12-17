@@ -3,6 +3,7 @@ package com.example.opcuademo.client.vdms;
 import com.example.opcuademo.client.connection.ConnectionTarget;
 import com.example.opcuademo.client.connection.OpcUaConnectionManager;
 import com.example.opcuademo.client.device.DeviceService;
+import com.example.opcuademo.client.device.FolderClassifier;
 import com.example.opcuademo.client.discovery.NodeAttributeReader;
 import com.example.opcuademo.client.discovery.NodeNotFoundException;
 import com.example.opcuademo.client.discovery.NodeRegistry;
@@ -40,6 +41,8 @@ public class VdmsFolders {
   private static final String REASON = "A variable of a folder onboarded in VDMS";
   /** How many variable names a folder lists as a hint. */
   private static final int NAME_HINTS = 4;
+  private static final FolderClassifier.Result NOT_CLASSIFIED = new FolderClassifier.Result(
+      FolderClassifier.Category.UNKNOWN, FolderClassifier.Rule.NONE, "Not classified", List.of());
 
   /**
    * One folder with values.
@@ -48,10 +51,16 @@ public class VdmsFolders {
    * @param device whether device detection found the Object
    * @param variables how many Variables are directly under it
    * @param names the first few of their display names
+   * @param category whether the folder holds the values of a device (see {@link FolderClassifier}); it only
+   *     helps to choose, every folder can be onboarded
+   * @param rule the rule that gave the category
+   * @param reason what that rule found, in words
+   * @param evidence what else is known about the folder
    */
   public record FolderSummary(
       String nodeId, String path, String displayName, String typeDefinition, boolean device, int variables,
-      List<String> names) {}
+      List<String> names, FolderClassifier.Category category, FolderClassifier.Rule rule, String reason,
+      List<String> evidence) {}
 
   /**
    * Body of {@code GET /api/vdms/folders}.
@@ -90,15 +99,17 @@ public class VdmsFolders {
 
   /** Every folder with values, by browse path. */
   public Folders folders() {
-    return new Folders(endpointUrl(), nodes.updatedAt(), folders(nodes.all(), deviceIds()));
+    return new Folders(endpointUrl(), nodes.updatedAt(), folders(nodes.all(), deviceIds(), categories()));
   }
 
   /**
    * The folders of a node inventory: every Object with Variables directly under it.
    *
    * @param deviceIds the Objects device detection found
+   * @param categories the category of each folder; one without is UNKNOWN
    */
-  static List<FolderSummary> folders(Collection<NodeSummary> all, Set<String> deviceIds) {
+  static List<FolderSummary> folders(
+      Collection<NodeSummary> all, Set<String> deviceIds, Map<String, FolderClassifier.Result> categories) {
     Map<String, List<NodeSummary>> variablesOf = variablesByParent(all);
     List<FolderSummary> list = new ArrayList<>();
     for (NodeSummary node : all) {
@@ -108,8 +119,9 @@ public class VdmsFolders {
       }
       List<String> names = variables.stream().sorted(Comparator.comparing(NodeSummary::path))
           .limit(NAME_HINTS).map(VdmsFolders::label).toList();
+      FolderClassifier.Result c = categories.getOrDefault(node.nodeId(), NOT_CLASSIFIED);
       list.add(new FolderSummary(node.nodeId(), node.path(), label(node), node.typeDefinition(),
-          deviceIds.contains(node.nodeId()), variables.size(), names));
+          deviceIds.contains(node.nodeId()), variables.size(), names, c.category(), c.rule(), c.reason(), c.evidence()));
     }
     list.sort(Comparator.comparing(FolderSummary::path));
     return list;
@@ -189,6 +201,15 @@ public class VdmsFolders {
     } catch (RuntimeException e) {
       log.debug("Devices not known: {}", e.toString());
       return Set.of();
+    }
+  }
+
+  private Map<String, FolderClassifier.Result> categories() {
+    try {
+      return devices.folderCategories();
+    } catch (RuntimeException e) {
+      log.debug("Folders not classified: {}", e.toString());
+      return Map.of();
     }
   }
 

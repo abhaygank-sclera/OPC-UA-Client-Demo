@@ -50,6 +50,7 @@ import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn;
 import org.eclipse.milo.opcua.stack.core.types.structured.Argument;
 import org.eclipse.milo.opcua.stack.core.types.structured.BrowseDescription;
 import org.eclipse.milo.opcua.stack.core.types.structured.EUInformation;
+import org.eclipse.milo.opcua.stack.core.types.structured.EnumValueType;
 import org.eclipse.milo.opcua.stack.core.types.structured.Range;
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId;
 import org.eclipse.milo.opcua.stack.core.types.structured.ReferenceDescription;
@@ -126,6 +127,8 @@ final class AddressSpaceCrawler {
     Double minimumSamplingInterval;
     Boolean historizing;
     EuRange instrumentRange;
+    Map<String, String> stateLabels;
+    String definition;
 
     Candidate(NodeId nodeId, String key, String browseName, NodeId typeDefinition) {
       this.nodeId = nodeId;
@@ -620,7 +623,7 @@ final class AddressSpaceCrawler {
   /**
    * Attributes and properties that describe nodes to an application that stores them (onboarding)
    * and that discovery itself does not use: ArrayDimensions, MinimumSamplingInterval, Historizing
-   * and the InstrumentRange property of Variables; Description and EventNotifier of Objects;
+   * and the properties InstrumentRange, Definition and the state labels of Variables; Description and EventNotifier of Objects;
    * Description and the InputArguments and OutputArguments properties of Methods. Read after
    * everything discovery needs, in a pass of their own: if it fails, they stay empty for this run
    * and nothing else changes.
@@ -638,6 +641,16 @@ final class AddressSpaceCrawler {
       if (instrumentRange != null) {
         read(ids, results, instrumentRange, AttributeId.Value,
             v -> c.instrumentRange = decode(v) instanceof Range r ? new EuRange(r.getLow(), r.getHigh()) : null);
+      }
+      readText(ids, results, c, "Definition", text -> c.definition = text);
+      readText(ids, results, c, "TrueState", text -> addStateLabels(c, Map.of("true", text)));
+      readText(ids, results, c, "FalseState", text -> addStateLabels(c, Map.of("false", text)));
+      // EnumValues after EnumStrings: it names the numbers itself, so it wins.
+      for (String property : List.of("EnumStrings", "EnumValues")) {
+        NodeId states = c.properties.get(property);
+        if (states != null) {
+          read(ids, results, states, AttributeId.Value, v -> addStateLabels(c, stateLabels(items(v))));
+        }
       }
     }
     for (NodeEntry e : nodes.values()) {
@@ -699,20 +712,71 @@ final class AddressSpaceCrawler {
     results.add(result);
   }
 
+  /** Reads a String or LocalizedText property of a Variable, if it has it; a blank one is left out. */
+  private void readText(List<ReadValueId> ids, List<Consumer<DataValue>> results, Candidate c, String property,
+      Consumer<String> result) {
+    NodeId node = c.properties.get(property);
+    if (node != null) {
+      read(ids, results, node, AttributeId.Value, v -> {
+        Object value = decode(v);
+        String text = value instanceof LocalizedText localized ? localized.text() : value instanceof String s ? s : null;
+        if (text != null && !text.isBlank()) {
+          result.accept(text);
+        }
+      });
+    }
+  }
+
+  private static void addStateLabels(Candidate c, Map<String, String> labels) {
+    if (!labels.isEmpty()) {
+      c.stateLabels = c.stateLabels == null ? new LinkedHashMap<>() : c.stateLabels;
+      c.stateLabels.putAll(labels);
+    }
+  }
+
+  /**
+   * The labels in an EnumStrings value (LocalizedTexts, the value is the position) or an EnumValues
+   * value (EnumValueTypes, each with its own value), by the value as text.
+   */
+  static Map<String, String> stateLabels(List<?> items) {
+    Map<String, String> labels = new LinkedHashMap<>();
+    for (int i = 0; i < items.size(); i++) {
+      Object item = items.get(i);
+      String value = String.valueOf(i);
+      LocalizedText text = item instanceof LocalizedText t ? t : null;
+      if (item instanceof EnumValueType e) {
+        value = String.valueOf(e.getValue());
+        text = e.getDisplayName();
+      }
+      if (text != null && text.text() != null && !text.text().isBlank()) {
+        labels.put(value, text.text());
+      }
+    }
+    return labels;
+  }
+
   /** The arguments in the value of an InputArguments or OutputArguments property. */
   private List<MethodArgument> arguments(DataValue value) {
-    if (value == null || value.statusCode().isBad() || value.value().value() == null) {
-      return List.of();
-    }
-    Object raw = value.value().value();
     List<MethodArgument> list = new ArrayList<>();
-    for (Object item : raw instanceof Object[] array ? array : new Object[] {raw}) {
-      Object decoded = item instanceof ExtensionObject xo ? decode(xo) : item;
-      if (decoded instanceof Argument argument) {
+    for (Object item : items(value)) {
+      if (item instanceof Argument argument) {
         list.add(argument(argument, dataTypes, namespaceTable));
       }
     }
     return list;
+  }
+
+  /** The elements of an array value (or the one value), ExtensionObjects decoded; null where one cannot be. */
+  private List<Object> items(DataValue value) {
+    if (value == null || value.statusCode().isBad() || value.value().value() == null) {
+      return List.of();
+    }
+    Object raw = value.value().value();
+    List<Object> items = new ArrayList<>();
+    for (Object item : raw instanceof Object[] array ? array : new Object[] {raw}) {
+      items.add(item instanceof ExtensionObject xo ? decode(xo) : item);
+    }
+    return items;
   }
 
   static MethodArgument argument(Argument argument, DataTypeTree dataTypes, NamespaceTable namespaces) {
@@ -845,7 +909,9 @@ final class AddressSpaceCrawler {
                   : AccessLevel.fromValue(c.userAccessLevel).stream().map(Enum::name).toList(),
               c.minimumSamplingInterval,
               c.historizing,
-              c.instrumentRange);
+              c.instrumentRange,
+              c.stateLabels,
+              c.definition);
       log.debug("Sensor: {} {} -> {}", sensor.paths(), sensor.nodeId(), sensor.detectionReason());
       sensors.add(sensor);
     }

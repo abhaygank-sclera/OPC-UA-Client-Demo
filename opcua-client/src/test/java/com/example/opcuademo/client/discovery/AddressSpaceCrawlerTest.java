@@ -6,7 +6,9 @@ import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.
 
 import com.example.opcuademo.client.model.MethodArgument;
 import com.example.opcuademo.client.model.ValueKind;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import org.eclipse.milo.opcua.stack.core.NamespaceTable;
 import org.eclipse.milo.opcua.stack.core.NodeIds;
 import org.eclipse.milo.opcua.stack.core.OpcUaDataType;
@@ -15,6 +17,7 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId;
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger;
 import org.eclipse.milo.opcua.stack.core.types.enumerated.NodeClass;
 import org.eclipse.milo.opcua.stack.core.types.structured.Argument;
+import org.eclipse.milo.opcua.stack.core.types.structured.EnumValueType;
 import org.junit.jupiter.api.Test;
 
 class AddressSpaceCrawlerTest {
@@ -41,6 +44,17 @@ class AddressSpaceCrawlerTest {
     assertThat(argument.dataTypeId()).isEqualTo("ns=5;i=3001");
     assertThat(argument.dataType()).isEqualTo("ns=5;i=3001");
     assertThat(AddressSpaceCrawler.dimensions(null)).isNull();
+  }
+
+  @Test
+  void enumStringsCountFromZeroAndEnumValuesCarryTheirOwnNumber() {
+    assertThat(AddressSpaceCrawler.stateLabels(
+        List.of(LocalizedText.english("Off"), LocalizedText.english(" "), LocalizedText.english("Auto"))))
+        .as("a blank label is left out, the numbers stay").containsExactly(Map.entry("0", "Off"), Map.entry("2", "Auto"));
+    assertThat(AddressSpaceCrawler.stateLabels(List.of(
+        new EnumValueType(10L, LocalizedText.english("Manual"), null), new EnumValueType(-1L, LocalizedText.english("Fault"), null))))
+        .containsExactly(Map.entry("10", "Manual"), Map.entry("-1", "Fault"));
+    assertThat(AddressSpaceCrawler.stateLabels(Arrays.asList(null, "text", 3))).as("nothing it knows").isEmpty();
   }
 
   /**

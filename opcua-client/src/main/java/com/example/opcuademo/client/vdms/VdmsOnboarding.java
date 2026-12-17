@@ -2,6 +2,7 @@ package com.example.opcuademo.client.vdms;
 
 import com.example.opcuademo.client.connection.ConnectionTarget;
 import com.example.opcuademo.client.connection.OpcUaConnectionManager;
+import com.example.opcuademo.client.device.DeviceClassifier;
 import com.example.opcuademo.client.device.DeviceService;
 import com.example.opcuademo.client.device.DeviceService.DeviceDetails;
 import com.example.opcuademo.client.device.DeviceService.DeviceRef;
@@ -229,6 +230,11 @@ public class VdmsOnboarding {
     info.put("engineeringUnits", engineeringUnits(s.engineeringUnits()));
     info.put("euRange", range(s.euRange()));
     info.put("instrumentRange", range(s.instrumentRange()));
+    info.put("stateLabels", s.stateLabels());
+    info.put("definition", s.definition());
+    if ("PropertyType".equals(s.typeDefinition()) && DeviceClassifier.isNameplateName(plainName(s.browseName()))) {
+      info.put("nameplate", true); // describes the device, not a value of it
+    }
     EngineeringUnitsInfo units = s.engineeringUnits();
     return new Point(s.nodeId(), namespaceUri(s.nodeId()), firstPath(s, device), plainName(s.browseName()),
         s.displayName(), s.dataType(), units == null ? null : units.displayName(), info);
