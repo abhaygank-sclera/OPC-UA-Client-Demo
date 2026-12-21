@@ -35,4 +35,15 @@ class NodeRegistryTest {
     assertThat(registry.get("a")).isEmpty();
     assertThat(registry.countByClass()).containsOnlyKeys("Variable");
   }
+
+  @Test
+  void clearedItIsAsBeforeTheFirstDiscoveryRun() {
+    registry.replaceAll(List.of(node("a", "Object")));
+
+    registry.clear();
+
+    assertThat(registry.size()).isZero();
+    assertThat(registry.countByClass()).isEmpty();
+    assertThat(registry.updatedAt()).as("not discovered yet, unlike an empty run").isNull();
+  }
 }

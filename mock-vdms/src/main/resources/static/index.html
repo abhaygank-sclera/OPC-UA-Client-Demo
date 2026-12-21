@@ -3,128 +3,222 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mock VDMS · OPC UA configurations</title>
+<title>OPC UA – Sclera VDMS (mock)</title>
 <style>
 :root{
-  --surface:#0b0b0d;--raised:#19191b;--raised-2:#232326;--input:#000;
-  --ink:#f2f2f2;--muted:#b3b3b8;--placeholder:#8a8a90;--hair:#2e2e33;--control:#606069;
-  --brand:#3b82f6;--on-brand:#08142b;--brand-soft:#93c5fd;--brand-tint:#16233b;
-  --danger:#ea5560;--on-danger:#2b0306;--danger-tint:#2b0a0d;--success:#3dd68c;--on-success:#06281a;--success-tint:#0f2419;--warning:#f5b53f;--warning-tint:#2b1d02;
-  --mono:"Cascadia Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --bg-page:#000;--surface-nav:#1f1f20;--surface-100:#232325;--surface-150:#2a2a2d;--surface-200:#1b1b1d;--surface-300:#38383c;--surface-300-hover:#444448;--field:#161618;
+  --border-subtle:#2e2e32;--border-default:#353539;--border-strong:#4a4a4f;--border-control:#4d4d53;
+  --ink:#f4f4f5;--ink-200:#e4e4e7;--ink-300:#c8c8cd;--ink-400:#b4b4ba;--ink-500:#a1a1a8;--ink-600:#6e6e75;--placeholder:#85858c;
+  --brand-600:#2563eb;--brand-600-hover:#1d4ed8;--brand-500:#3b82f6;--brand-400:#60a5fa;--brand-900:#0f1f3a;--brand-900-hover:#152a4d;
+  --info:#93a4ff;--info-bg:#1c2147;--success:#4ade80;--success-bg:#0f2a1a;--warning:#fbbf24;--warning-bg:#2e2208;
+  --danger:#f87171;--danger-bg:#3a1414;--danger-fill:#dc2626;--danger-strong-hover:#b91c1c;--scrim:rgba(0,0,0,.65);
+  --shadow-card:0 1px 2px rgba(0,0,0,.4);--shadow-popover:0 12px 32px rgba(0,0,0,.5);--shadow-dialog:0 24px 64px rgba(0,0,0,.6);
+  --sans:"Inter",system-ui,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
+  color-scheme:dark;
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--surface);color:var(--ink);font:14px/20px "Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif}
+body{margin:0;background:var(--bg-page);color:var(--ink);font:400 14px/20px var(--sans)}
 button,input,select{font:inherit}
 button{cursor:pointer}
-:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+:focus-visible{outline:2px solid var(--brand-400);outline-offset:2px}
 .mono{font-family:var(--mono)}
-.muted{color:var(--muted)}
-.small{font-size:12px;line-height:16px}
-.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 24px;border-bottom:1px solid var(--hair)}
-.link{background:none;border:0;padding:0;color:var(--brand-soft)}
-a.link{text-decoration:none}
-a.link:hover{text-decoration:underline}
-.wrap{max-width:1360px;margin:0 auto;padding:24px;display:flex;flex-direction:column;gap:20px}
-.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.muted{color:var(--ink-500)}
+.meta-t{font-size:12px;line-height:16px;color:var(--ink-500)}
 .grow{flex:1}
-h1{margin:0;font-size:22px;line-height:28px;font-weight:600}
-h2{margin:0;font-size:16px;line-height:22px;font-weight:600}
-.card{background:var(--raised);border:1px solid var(--hair);border-radius:12px}
-.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 24px;padding:16px 20px}
-.kv>div{display:flex;gap:12px;min-width:0;align-items:baseline}
-.kv .k{color:var(--muted);font-style:italic;width:104px;flex:none}
-.kv .span2{grid-column:span 2}
-.note{padding:0 20px 14px;font-size:13px;color:var(--muted)}
-.device{border-top:1px solid var(--hair)}
-.cfg{text-align:left;color:inherit;font:inherit;width:100%;padding:0;cursor:pointer}
-.cfg:hover{border-color:var(--control)}
-.cardfoot{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 20px;border-top:1px solid var(--hair)}
-.btn{background:transparent;color:var(--ink);border:1px solid var(--control);border-radius:8px;padding:7px 14px;font-weight:500}
-.btn:hover{border-color:var(--muted)}
-.btn-primary{background:var(--brand);color:var(--on-brand);border-color:var(--brand);font-weight:600}
-.btn-primary:hover{background:#5b97f7}
-.btn-pill{border-radius:999px;border-color:var(--brand);padding:8px 16px}
-.btn-danger{border-color:var(--danger);color:var(--danger)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+
+/* shell */
+.shell{display:grid;grid-template-columns:256px minmax(0,1fr);min-height:100vh}
+.nav{background:var(--surface-nav);border-right:1px solid var(--border-default);padding:20px 12px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh}
+.brandmark{display:flex;align-items:center;gap:10px;padding:0 8px 20px;font-weight:600;font-size:17px;letter-spacing:-.2px}
+.brandmark .s{width:28px;height:28px;border-radius:8px;background:var(--brand-600);color:#fff;display:grid;place-items:center;font-size:16px;line-height:1}
+.overline{font-size:11px;line-height:16px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--ink-500)}
+.nav .overline{padding:16px 10px 6px}
+.navitem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;color:var(--ink-200);border:0;background:none;text-align:left;width:100%;font-size:15px;position:relative}
+.navitem:hover{background:var(--surface-150)}
+.navitem.on{background:var(--brand-900);color:var(--brand-400);font-weight:500}
+.navitem.on::after{content:"";position:absolute;right:-12px;top:0;bottom:0;width:3px;border-radius:3px;background:var(--brand-500)}
+.navitem .pill{margin-left:auto;background:var(--surface-300);color:var(--ink-200);font-size:12px;line-height:16px;font-weight:500;padding:2px 7px;border-radius:999px}
+.navitem svg{flex:none}
+.main{min-width:0;display:flex;flex-direction:column}
+.header{min-height:56px;background:var(--surface-nav);border-bottom:1px solid var(--border-default);display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 32px;position:sticky;top:0;z-index:5}
+.crumb{display:flex;gap:6px;align-items:center;color:var(--ink-500);font-size:13px}
+.crumb b{color:var(--ink);font-weight:600}
+.clep{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-300)}
+select.sfilter{width:auto;max-width:360px;flex:0 1 auto}
+.clink{background:none;border:0;padding:0;color:var(--brand-400);font-size:13px}
+.clink:hover{text-decoration:underline}
+.iconbtn{width:38px;height:38px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--ink-500);display:grid;place-items:center;padding:0;flex:none}
+.iconbtn:hover{color:var(--ink);background:var(--surface-150);border-color:var(--border-default)}
+.iconbtn.danger:hover{color:var(--danger);background:var(--danger-bg);border-color:transparent}
+.page{padding:28px 32px 48px;display:flex;flex-direction:column;gap:24px;max-width:1360px;width:100%}
+h1{margin:0;font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.2px;overflow-wrap:anywhere}
+h2{margin:0;font-size:16px;line-height:24px;font-weight:600}
+.desc{margin:4px 0 0;color:var(--ink-300)}
+
+/* controls */
+.btn{height:38px;display:inline-flex;align-items:center;gap:6px;padding:0 14px;border-radius:6px;border:1px solid var(--border-control);background:var(--surface-100);color:var(--ink);font-size:13px;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--surface-150)}
+.btn-primary{background:var(--brand-600);border-color:var(--brand-600);color:#fff}
+.btn-primary:hover{background:var(--brand-600-hover);border-color:var(--brand-600-hover)}
+.btn-danger{background:var(--danger-fill);border-color:var(--danger-fill);color:#fff}
+.btn-danger:hover{background:var(--danger-strong-hover)}
+.btn-ghost{border-color:transparent;background:transparent;color:var(--brand-400)}
+.btn-ghost:hover{background:var(--brand-900)}
+.btn-sm{height:30px;padding:0 10px;font-size:12px}
 .btn:disabled{opacity:.45;cursor:not-allowed}
-.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
-.status{display:inline-flex;align-items:center;gap:6px}
-.input{background:var(--input);border:1px solid var(--control);border-radius:4px;color:var(--ink);padding:8px 12px;width:100%}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;animation:sp .8s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.input,select.input{height:38px;background:var(--field);border:1px solid var(--border-control);border-radius:6px;color:var(--ink);padding:0 12px;width:100%}
 .input::placeholder{color:var(--placeholder)}
-.input[readonly]{border-style:dashed;color:var(--muted)}
-label.field{display:flex;flex-direction:column;gap:8px;color:var(--muted);font-size:13px}
+.input:focus{outline:none;border-color:var(--brand-400);box-shadow:0 0 0 3px var(--brand-900)}
+.input[readonly]{border-style:dashed;color:var(--ink-400)}
+label.field{display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:18px;font-weight:500;color:var(--ink-400)}
 .req{color:var(--danger)}
-.search{display:flex;align-items:center;gap:8px;background:var(--input);border:1px solid var(--control);border-radius:4px;padding:6px 12px;min-width:240px}
+.search{display:flex;align-items:center;gap:8px;height:38px;background:var(--field);border:1px solid var(--border-control);border-radius:6px;padding:0 12px;min-width:240px;color:var(--ink-500)}
+.search:focus-within{border-color:var(--brand-400);box-shadow:0 0 0 3px var(--brand-900)}
 .search input{background:transparent;border:0;color:var(--ink);outline:none;flex:1;min-width:0}
-.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-family:var(--mono);font-size:13px;min-width:0}
-.crumbs .sep{color:var(--control)}
-.crumbs .last{color:var(--ink);font-weight:600}
-.crumbs span{color:var(--muted)}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{color:var(--muted);text-align:left;font-weight:500;padding:10px 8px;position:sticky;top:0;background:var(--raised)}
-td{padding:9px 8px;border-top:1px solid var(--hair)}
-th:first-child,td:first-child{padding-left:16px}th:last-child,td:last-child{padding-right:16px}
-td.val{max-width:260px;overflow-wrap:anywhere}
-tr.sel td{background:var(--brand-tint)}
-tr.done td{opacity:.55}
-.check{width:18px;height:18px;border-radius:4px;border:1px solid var(--control);background:var(--input);color:var(--on-brand);font-size:12px;line-height:16px;padding:0;text-align:center}
-.check.on{background:var(--brand);border-color:var(--brand)}
-.tag{font-size:11px;padding:2px 8px;border-radius:999px;white-space:nowrap}
-.tag.r{background:var(--brand-tint);color:var(--brand-soft)}
-.tag.rw{background:var(--warning-tint);color:var(--warning)}
-.tag.ok{background:var(--success-tint);color:var(--success)}
-.tag.bad{background:var(--danger-tint);color:var(--danger)}
-.dials{display:flex;flex-wrap:wrap;gap:24px}
-.circle{width:184px;height:184px;border-radius:50%;background:#000;border:4px solid var(--brand);box-shadow:0 0 0 8px #222225;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:16px;text-align:center;font:inherit;margin:8px}
-.circle:hover{box-shadow:0 0 0 8px #2e2e33}
-.circle .g{font-size:11px;color:var(--muted)}
-.circle .n{font-size:15px;font-weight:600;word-break:break-word}
-.circle .vn{font-size:13px;color:var(--ink);word-break:break-word}
-.pcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px 24px;background:#000;border-radius:8px;padding:16px}
+.search input::placeholder{color:var(--placeholder)}
+.badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:16px;font-weight:500;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.badge.ok{background:var(--success-bg);color:var(--success)}
+.badge.warn{background:var(--warning-bg);color:var(--warning)}
+.badge.info{background:var(--info-bg);color:var(--info)}
+.badge.neutral{background:var(--surface-300);color:var(--ink-200)}
+.badge.err{background:var(--danger-bg);color:var(--danger)}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+
+/* card + info strip */
+.card{background:var(--surface-100);border:1px solid var(--border-default);border-radius:12px;box-shadow:var(--shadow-card)}
+.kv{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px 24px;padding:20px}
+.kv>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.kv .v{overflow-wrap:anywhere}
+.kv .span2{grid-column:span 2}
+.device{border-top:1px solid var(--border-default)}
+.note{padding:0 20px 20px}
+.crumbs{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;font-family:var(--mono);font-size:13px;line-height:20px;min-width:0;color:var(--ink-500)}
+.crumbs .sep{color:var(--ink-600)}
+.crumbs .last{color:var(--ink);font-weight:500}
+
+/* asset cards */
+.assets{display:flex;flex-direction:column;gap:12px}
+.loc{background:#1c1c1e;border:1px solid var(--border-subtle);border-radius:8px;overflow:visible}
+.loc-head{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 16px;background:#38383b;border-radius:8px 8px 0 0}
+.loc.closed .loc-head{border-radius:8px}
+.loc-head.clickable{cursor:pointer}
+.loc-head.clickable:hover{background:#414145}
+.loc-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 24px;font-size:12px;line-height:18px;min-width:0}
+.loc-kv .k{color:#a9a9b0;font-style:italic}
+.loc-kv .v{color:var(--ink);font-weight:500;overflow-wrap:anywhere}
+.chev{color:var(--ink-500);display:grid;place-items:center;flex:none}
+.kebab{width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:var(--brand-500);display:grid;place-items:center;padding:0}
+.kebab:hover{background:rgba(255,255,255,.06)}
+.menu{position:absolute;right:0;top:36px;min-width:210px;background:var(--surface-150);border:1px solid var(--border-strong);border-radius:8px;box-shadow:var(--shadow-popover);padding:4px;z-index:9;display:flex;flex-direction:column}
+.menu button{display:flex;align-items:center;gap:8px;border:0;background:transparent;color:var(--ink);padding:8px 10px;border-radius:6px;text-align:left;font-size:13px}
+.menu button:hover{background:var(--surface-300)}
+.menu .menu-danger{color:var(--danger)}
+.menu .menu-danger:hover{background:var(--danger-bg)}
+.loc-body{padding:12px 16px 32px;flex:1}
+.loc-empty{display:flex;flex-direction:column;align-items:center;gap:12px;padding:32px;color:var(--ink-500)}
+
+/* dials */
+.dial-row{display:flex;flex-wrap:wrap;justify-content:space-around;gap:24px 16px;padding:16px 0 0}
+.dial{width:200px;height:200px;border-radius:50%;background:#1f1f21;box-shadow:0 0 0 1px #2c2c2f,inset 0 0 0 10px #262628;display:grid;place-items:center;flex:none}
+.dial-face{width:180px;height:180px;border-radius:50%;background:#000;border:4px solid #5c5c60;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:28px 16px 24px;text-align:center;overflow:hidden}
+.dial-face:hover{box-shadow:0 0 0 3px var(--brand-900)}
+.dial-title{display:flex;align-items:center;gap:6px;font-size:13px;line-height:16px;font-weight:600;max-width:146px;white-space:nowrap}
+.dial-title .tt{overflow:hidden;text-overflow:ellipsis}
+.sdot{width:7px;height:7px;border-radius:50%;flex:none}
+.dial-vals{display:flex;flex-direction:column;align-items:center;gap:0;max-width:100%}
+.dial-vals .dvn{font-size:12px;line-height:16px;font-weight:500;color:var(--ink-200);margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:146px}
+.dial-vals .dl{font-size:10px;line-height:14px;color:#9fb1c7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px}
+.dial-vals .dv{font-size:11px;line-height:14px;font-weight:600;color:#fff;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:146px}
+.dial-vals .dv.out{color:var(--danger)}
+.dial-vals .dv.big{font-size:17px;line-height:22px;font-family:var(--mono);margin-bottom:6px}
+.dial-vals .dv small{font-size:11px;font-family:var(--sans);font-weight:500;color:#cfd6df}
+.dial-age{display:flex;align-items:center;gap:4px;font-size:10px;line-height:14px;font-weight:600;color:#e8e8ea}
+
+/* part panel */
+.pcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px 24px;background:var(--surface-150);border:1px solid var(--border-subtle);border-radius:8px;padding:16px}
 .pcols>div{display:flex;flex-direction:column;gap:2px;min-width:0}
-.pcols .k{color:var(--muted);font-size:12px}
 .pcols .v{overflow-wrap:anywhere;font-weight:500}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
-.tile{text-align:left;background:#000;border:1px solid var(--hair);border-left:4px solid var(--brand);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;color:var(--ink);font:inherit;min-width:0}
-.tile:hover{border-color:var(--control)}
-.tile .th{font-size:12px;line-height:16px;color:var(--muted);font-weight:600;overflow-wrap:anywhere}
-.tile .tv{font-family:var(--mono);font-size:22px;line-height:28px;font-weight:600;overflow-wrap:anywhere}
-.tile .ts{font-size:11px;color:var(--muted)}
-tr.ph td{background:var(--raised-2);font-size:12px;padding-top:6px;padding-bottom:6px}
-.circle .v{font-size:20px;font-weight:600;font-family:var(--mono);word-break:break-all}
-.scrim{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;justify-content:center;align-items:flex-start;padding:40px 16px;overflow-y:auto;z-index:10}
-.modal{background:var(--raised);border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,.6);width:100%;padding:24px;display:flex;flex-direction:column;gap:16px}
+.vtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.vtile{text-align:left;background:var(--surface-200);border:1px solid var(--border-default);border-left:4px solid var(--brand-500);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;color:var(--ink);min-width:0}
+.vtile:hover{background:var(--surface-150)}
+.vtile .th{font-size:12px;line-height:16px;color:var(--ink-500);font-weight:600;overflow-wrap:anywhere}
+.vtile .tv{font-family:var(--mono);font-size:22px;line-height:28px;font-weight:600;overflow-wrap:anywhere}
+.vtile .ts{font-size:11px;line-height:14px;color:var(--ink-500)}
+
+/* steps */
+.steps{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.step{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-500);font-weight:500}
+.stepn{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--surface-300);color:var(--ink-300);font-size:12px;font-weight:600}
+.step.on{color:var(--ink)}.step.on .stepn{background:var(--brand-600);color:#fff}
+.step.ok .stepn{background:var(--success-bg);color:var(--success)}
+.stepv{font-weight:400;color:var(--ink-300);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stepline{width:32px;height:1px;background:var(--border-strong)}
+
+.empty{border:1px dashed var(--border-strong);border-radius:12px;background:var(--surface-100);padding:48px 24px;text-align:center;color:var(--ink-300);display:flex;flex-direction:column;align-items:center;gap:12px}
+.empty .tile{width:44px;height:44px;border-radius:8px;background:var(--brand-900);color:var(--brand-600);display:grid;place-items:center}
+.empty b{color:var(--ink);font-size:16px;line-height:24px}
+
+/* tables */
+table{width:100%;border-collapse:collapse}
+th{font-size:11px;line-height:16px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--ink-500);text-align:left;padding:10px 16px;background:var(--surface-200);position:sticky;top:0;z-index:1;border-bottom:1px solid var(--border-default)}
+td{padding:12px 16px;border-top:1px solid var(--border-subtle);vertical-align:middle}
+td.val{max-width:260px;overflow-wrap:anywhere}
+tbody tr:first-child td{border-top:0}
+tbody tr:hover td{background:var(--surface-150)}
+tr.sel td{background:var(--brand-900)!important}
+tr.done td{color:var(--ink-500)}
+.vlist .ghead td{background:var(--surface-200);padding:8px 16px;border-top:1px solid var(--border-default)}
+.vlist tbody tr.ghead:first-child td{border-top:0}
+.check{width:18px;height:18px;border-radius:4px;border:1px solid var(--border-control);background:var(--field);color:#fff;font-size:12px;line-height:16px;padding:0;text-align:center}
+.check.on{background:var(--brand-500);border-color:var(--brand-500)}
+
+/* dialogs */
+.scrim{position:fixed;inset:0;background:var(--scrim);backdrop-filter:blur(2px);display:flex;justify-content:center;align-items:flex-start;padding:48px 16px;overflow-y:auto;z-index:10}
+.dialog{background:var(--surface-100);border-radius:12px;box-shadow:var(--shadow-dialog);width:100%;max-width:720px;display:flex;flex-direction:column;overflow:hidden}
+.dhead{display:flex;align-items:center;gap:12px;padding:16px 24px;background:var(--surface-200);border-bottom:1px solid var(--border-default)}
+.dbody{padding:24px;display:flex;flex-direction:column;gap:16px}
+.dfoot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:16px 24px;border-top:1px solid var(--border-default)}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 24px;background:#000;border-radius:8px;padding:16px}
-.meta>div{display:flex;flex-direction:column;gap:2px;min-width:0}
-.meta .k{color:var(--muted);font-size:12px}
-.meta .v{overflow-wrap:anywhere}
-.meta>.wide{grid-column:1/-1}
-.steps{display:flex;gap:8px;flex-wrap:wrap}
-.step{font-size:13px;padding:6px 12px;border-radius:999px;background:var(--raised-2);color:var(--muted)}
-.step.on{background:var(--brand-tint);color:var(--brand-soft);font-weight:600}
-.step.ok{background:var(--success-tint);color:var(--success)}
-.folder{display:flex;gap:12px;align-items:flex-start;text-align:left;width:100%;background:transparent;border:1px solid var(--hair);border-radius:8px;padding:12px;color:var(--ink)}
-.folder:hover{border-color:var(--control)}
-.folder.on{background:var(--brand-tint);border-color:var(--brand)}
+.fieldset{border:1px solid var(--border-default);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:16px;background:var(--surface-150)}
+.alert{display:flex;gap:10px;align-items:flex-start;border-radius:8px;padding:10px 12px;font-size:13px;line-height:18px}
+.alert svg{flex:none;margin-top:1px}
+.alert.err{background:var(--danger-bg);color:var(--danger)}
+.alert.warn{background:var(--warning-bg);color:var(--warning)}
+.alert.info{background:var(--info-bg);color:var(--info)}
+.alert.neutral{background:var(--surface-150);color:var(--ink-300)}
+.scroll{max-height:440px;overflow-y:auto;border:1px solid var(--border-default);border-radius:8px}
+.folders{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;padding:2px}
+.folder{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;background:var(--surface-100);border:1px solid var(--border-default);border-radius:8px;padding:10px 12px;color:var(--ink)}
+.folder:hover{border-color:var(--border-control)}
+.folder.on{background:var(--brand-900);border-color:var(--brand-600)}
+.folder.taken{cursor:not-allowed;background:var(--surface-50,transparent)}
+.folder.taken:hover{border-color:var(--border-default)}
+.folder.taken .radio,.folder.taken>span>.row>b,.folder.taken .crumbs{opacity:.55}
+.radio{width:16px;height:16px;border-radius:50%;border:2px solid var(--border-control);flex:none;margin-top:2px;background:var(--field)}
+.folder.on .radio{border-color:var(--brand-500);box-shadow:inset 0 0 0 3px var(--field);background:var(--brand-500)}
 .frow{display:flex;gap:8px;align-items:center}
 .frow .folder{flex:1;min-width:0}
-.frow .btn{padding:5px 10px;font-size:12px;white-space:nowrap;flex:none}
 .group{display:flex;flex-direction:column;gap:8px}
 .group+.group{margin-top:8px}
-.ghead{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:13px}
-.radio{width:16px;height:16px;border-radius:50%;border:2px solid var(--control);flex:none;margin-top:2px}
-.folder.on .radio{border-color:var(--brand);background:var(--brand);box-shadow:inset 0 0 0 3px var(--brand-tint)}
-.list{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;padding-right:4px}
-.scroll{max-height:440px;overflow-y:auto;border:1px solid var(--hair);border-radius:8px}
-.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--success);color:var(--on-success);padding:10px 18px;border-radius:8px;font-weight:600;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.5);max-width:min(720px,calc(100vw - 32px))}
-.toast.bad{background:var(--danger);color:var(--on-danger)}
-.empty{border:1px dashed var(--control);border-radius:12px;padding:40px 24px;text-align:center;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:14px}
-.err{color:var(--danger);font-size:13px}
-.hint{font-size:13px;color:var(--muted);background:var(--raised-2);border-radius:8px;padding:10px 14px}
-.hint.warn{color:var(--warning);background:var(--warning-tint)}
-.hint.bad{color:var(--danger);background:var(--danger-tint)}
-@media (max-width:900px){.kv,.meta{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:600px){.kv,.meta,.grid2{grid-template-columns:1fr}.kv .span2{grid-column:auto}.search{min-width:0;width:100%}}
+.grouphead{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:13px}
+.metag{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 24px;background:var(--surface-150);border:1px solid var(--border-subtle);border-radius:8px;padding:16px}
+.metag>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.metag .v{overflow-wrap:anywhere}
+.metag>.wide{grid-column:1/-1}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--surface-150);border:1px solid var(--border-strong);color:var(--ink);padding:10px 16px;border-radius:8px;font-weight:500;z-index:30;box-shadow:var(--shadow-popover);display:flex;gap:8px;align-items:center;max-width:min(720px,calc(100vw - 32px))}
+.toast .tick{color:#7ad68b;display:grid}
+.toast.bad{background:var(--danger-bg);border-color:var(--danger);color:var(--danger)}
+.toast.bad .tick{color:var(--danger)}
+.err-t{color:var(--danger);font-size:12px;line-height:16px;font-weight:400}
+.sr{position:absolute;left:-9999px}
+
+@media (max-width:1000px){.kv{grid-template-columns:repeat(2,minmax(0,1fr))}.metag{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:820px){.shell{grid-template-columns:1fr}.nav{display:none}.header,.page{padding-left:16px;padding-right:16px}}
+@media (max-width:600px){.kv,.grid2,.metag{grid-template-columns:1fr}.kv .span2{grid-column:auto}.search{min-width:0;width:100%}}
 </style>
 </head>
 <body>
@@ -132,14 +226,16 @@ tr.ph td{background:var(--raised-2);font-size:12px;padding-top:6px;padding-botto
 <script>
 'use strict';
 /*
- * The mock VDMS's OPC UA onboarding. A configuration is one device of the server the OPC UA client is
- * connected to, with all its parts (one asset each), plus the credentials. Every call goes to this
- * mock's /api/opcua, which talks to the client:
- *   Add configuration, step 1   GET /client (prefill), POST /client/connect ("Connect & find devices")
- *                     step 2   GET /devices, POST /configurations (saves the device, its parts and their
+ * The mock VDMS's OPC UA onboarding. A configuration is one asset: a device of the server the OPC UA
+ * client is connected to, with all its parts (one opcua_asset each), plus the credentials. The main
+ * page lists the assets; a click opens the asset's own page (#/asset/<configuration id>). Every call
+ * goes to this mock's /api/opcua, which talks to the client:
+ *   Onboard Asset, step 1      GET /client (prefill), POST /client/connect ("Connect & find assets")
+ *                  step 2      GET /devices, POST /configurations (saves the device, its parts and their
  *                              variables, inactive)
  *                              PUT /devices/category: "Show as device", "Hide", "Reset" (they only sort the list)
- *   Onboard variables          GET /configurations/{id}/variables (live values), POST .../variables/onboard
+ *                  step 3      GET /configurations/{id}/variables (live values), POST .../variables/onboard
+ *   Onboard Configurations     GET /configurations; Edit: PUT /configurations/{id}; Delete: DELETE
  *   Dials, part panel          GET /configurations/{id}/assets: the parts and the readings the client sends
  *   Write, Remove              POST /attributes/{id}/write, PUT /attributes/{id}/active
  */
@@ -174,7 +270,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const S = {
   screen: 'list', cur: null, q: '', dq: '', toast: null,
   loaded: false, error: '', configs: [], client: null, points: null, assets: [],
-  form: null, pick: null, part: null, meta: null, metaValue: '', metaBusy: false
+  form: null, pick: null, part: null, meta: null, metaValue: '', metaBusy: false,
+  settings: false, menu: null, confirm: null, ep: ''
 };
 const cfg = () => S.configs.find((c) => c.id === S.cur);
 const point = (id) => (S.points || []).find((p) => p.id === id);
@@ -188,8 +285,6 @@ const label = (p) => p.display_name || p.name || p.browse_path || p.node_id;
 const policyName = (uri) => (uri ? uri.slice(uri.indexOf('#') + 1) : 'None');
 const creds = (c) => (!c.message_security_mode || c.message_security_mode === 'None' ? 'No security' : c.message_security_mode + ' · ' + policyName(c.security_policy_uri))
   + ' · ' + (c.user_token_type === 'UserName' ? 'User ' + c.username : 'Anonymous');
-const STATUS_COLOR = { Online: 'var(--success)', Connected: 'var(--success)', Connecting: 'var(--warning)', Reconnecting: 'var(--warning)', Offline: 'var(--danger)', Disconnected: 'var(--danger)' };
-const statusDot = (s) => `<span class="status"><span class="dot" style="background:${STATUS_COLOR[s] || 'var(--control)'}" aria-hidden="true"></span>${esc(s)}</span>`;
 
 /* ---------- values ---------- */
 const asText = (v) => (v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
@@ -236,20 +331,138 @@ function ring(p) {
   return '#8a8a90';
 }
 
-/* ---------- views ---------- */
-const searchIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b3b3b8" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>';
-const closeIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 
+/* ---------- icons (24px grid, stroke 2) ---------- */
+const ic = (d, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = {
+  gear: ic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', 18),
+  search: ic('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>', 16),
+  close: ic('<path d="M6 6l12 12M18 6 6 18"/>', 20),
+  plus: ic('<path d="M12 5v14M5 12h14"/>', 16),
+  edit: ic('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 16),
+  trash: ic('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 16),
+  plug: ic('<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>'),
+  gauge: ic('<path d="M12 14l4-4"/><path d="M3.3 17a9 9 0 1 1 17.4 0"/>'),
+  check: ic('<path d="m5 12 5 5 9-10"/>', 16),
+  alert: ic('<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16v.01"/>', 16),
+  back: ic('<path d="M15 6l-6 6 6 6"/>', 18),
+  chevron: ic('<path d="m9 6 6 6-6 6"/>', 18),
+  kebab: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="19" r="2.2"/></svg>',
+  clock: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
+};
+
+/* ---------- small pieces ---------- */
+const STATUS_KIND = { Online: 'ok', Connected: 'ok', Connecting: 'warn', Reconnecting: 'warn', Offline: 'err', Disconnected: 'err' };
+const statusBadge = (s, title) => `<span class="badge ${STATUS_KIND[s] || 'neutral'}"${title ? ` title="${esc(title)}"` : ''}><span class="dot"></span>${esc(s)}</span>`;
+/** The asset of a configuration: its device (or, for an older configuration, its folder), as in its browse path. */
+const assetName = (c) => (c && c.root ? c.root.name || parts(c.root.browse_path).at(-1) || c.root.node_id : '–');
+const securityText = (c) => (!c.message_security_mode || c.message_security_mode === 'None' ? 'No security' : c.message_security_mode + ' · ' + policyName(c.security_policy_uri));
+const authText = (c) => (c.user_token_type === 'UserName' ? 'User ' + c.username : 'Anonymous');
+const assetHash = (id) => '#/asset/' + enc(id);
+/** One spelling per server, as VDMS compares them: scheme and host ignore case, a trailing slash is ignored. */
+const serverKey = (u) => {
+  const s = String(u || '').trim(), m = /^([a-z][\w.+-]*:\/\/)([^/]*)(.*)$/i.exec(s);
+  return m ? (m[1] + m[2]).toLowerCase() + m[3].replace(/\/+$/, '') : s.toLowerCase();
+};
+const sameServer = (a, b) => serverKey(a) === serverKey(b);
+/** The servers of the configurations, each with how many use it, in the order they first appear. */
+function servers() {
+  const seen = new Map();
+  S.configs.forEach((c) => { const k = serverKey(c.endpoint_url), x = seen.get(k); if (x) x.n++; else seen.set(k, { key: k, url: c.endpoint_url, n: 1 }); });
+  return [...seen.values()];
+}
+/** Configurations on the server chosen in the filter (all of them when none is chosen). */
+const onServer = (list) => (S.ep ? list.filter((c) => serverKey(c.endpoint_url) === S.ep) : list);
+/** The filter by server URL, shown when the configurations use more than one server. */
+function serverFilter() {
+  const all = servers();
+  if (all.length < 2) return '';
+  return `<select class="input sfilter" id="ep" data-model="ep" aria-label="Filter by server URL" title="Filter by server URL">
+    <option value="">All servers (${S.configs.length})</option>
+    ${all.map((x) => `<option value="${esc(x.key)}"${x.key === S.ep ? ' selected' : ''}>${esc(x.url)} (${x.n})</option>`).join('')}</select>`;
+}
+
+/** The page frame: navigation on the left, breadcrumb and the OPC UA client's state on top. */
+function viewShell(inner, asset) {
+  const crumb = asset
+    ? `Sclera VDMS <span>/</span> Integrations <span>/</span> <button class="clink" data-act="back">OPC UA</button> <span>/</span> <b>${esc(asset)}</b>`
+    : 'Sclera VDMS <span>/</span> Integrations <span>/</span> <b>OPC UA</b>';
+  return `<div class="shell">
+    <aside class="nav" aria-label="Main">
+      <div class="brandmark"><span class="s">s</span>sclera</div>
+      <div class="overline">Integrations</div>
+      <button class="navitem on" aria-current="page" data-act="back">${I.plug}OPC UA<span class="pill">${S.configs.length}</span></button>
+    </aside>
+    <div class="main">
+      <header class="header"><nav class="crumb" aria-label="Breadcrumb">${crumb}</nav><span class="grow"></span>${clientLine()}</header>
+      <main class="page">${inner}</main>
+    </div>
+  </div>`;
+}
+
+function clientLine() {
+  const cl = S.client;
+  if (!cl) return '<span class="meta-t">Waiting for the first check of the OPC UA client…</span>';
+  if (!cl.reachable) return '<span class="badge err"><span class="dot"></span>The OPC UA client does not answer</span>';
+  const state = cl.connected ? 'Connected' : (cl.state || 'Disconnected').toLowerCase().replace(/^./, (x) => x.toUpperCase());
+  return `<span class="meta-t">OPC UA client</span><span class="mono meta-t clep" title="${esc(cl.endpoint_url || '')}">${esc(cl.endpoint_url || '–')}</span>${statusBadge(state)}`;
+}
+
+/* ---------- main page: the assets ---------- */
+function viewList() {
+  const q = S.q.trim().toLowerCase();
+  const list = onServer(S.configs).filter((c) => !q || [c.name, assetName(c), c.root && c.root.browse_path, c.endpoint_url].join(' ').toLowerCase().includes(q));
+  let body;
+  if (!S.loaded) {
+    body = S.error ? `<div class="empty"><span class="tile">${I.alert}</span><b>The mock VDMS does not answer</b><span class="err-t">${esc(S.error)}</span><span>Retrying…</span></div>`
+      : '<div class="loc-empty" role="status"><span class="spin"></span>Loading assets…</div>';
+  } else if (!S.configs.length) {
+    body = `<div class="empty"><span class="tile">${I.gauge}</span><b>No assets onboarded yet</b>
+      <span>Enter an OPC UA server's endpoint, choose one of its devices, then the variables you want to monitor.</span>
+      <button class="btn btn-primary" data-act="add">${I.plus} Onboard Asset</button></div>`;
+  } else {
+    body = list.map(assetCard).join('') || `<div class="muted" style="padding:24px;text-align:center">No assets ${q ? 'match your search' : 'on this server'}.</div>`;
+  }
+  return viewShell(`<div class="row" style="align-items:flex-start;gap:16px"><div class="grow"><h1>OPC UA</h1><p class="desc">Live variables of your onboarded assets. Click an asset to open it.</p></div>
+      <div class="row"><button class="btn btn-primary" data-act="add">${I.plus} Onboard Asset</button><button class="btn" data-act="settings">${I.gear} Onboard Configurations</button></div></div>
+    ${S.loaded && S.error ? `<div class="alert err" role="alert">${I.alert}<span>Not refreshed: ${esc(S.error)}</span></div>` : ''}
+    ${S.configs.length ? `<div class="row"><h2>Assets</h2><span class="badge neutral">${S.ep || q ? `${list.length} of ${S.configs.length}` : S.configs.length}</span><span class="grow"></span>
+      ${serverFilter()}<label class="search">${I.search}<input id="q" data-model="q" value="${esc(S.q)}" placeholder="Search assets or configurations" aria-label="Search assets"></label></div>` : ''}
+    <div class="assets">${body}</div>`);
+}
+
+/** One asset: its header only; a click opens its page. */
+function assetCard(c) {
+  const r = c.root, name = assetName(c), menuOpen = S.menu === c.id;
+  return `<section class="loc closed" aria-label="${esc(name)}">
+    <div class="loc-head clickable" data-act="open" data-id="${esc(c.id)}" role="link" tabindex="0" title="Open ${esc(name)}">
+      <div class="loc-kv"><span class="k">Asset Name:</span><span class="v">${esc(name)}${r && r.parts > 1 ? ` <span class="meta-t" style="font-weight:400">· ${r.parts} parts</span>` : ''}</span>
+        <span class="k">Browse Path:</span><span class="v mono" style="font-size:12px">${esc(r ? parts(r.browse_path).join(' / ') : '–')}</span>
+        <span class="k">Configuration:</span><span class="v">${esc(c.name)} <span class="muted" style="font-weight:400">·</span> <span class="mono" style="font-size:12px;font-weight:400;color:var(--ink-300)">${esc(c.endpoint_url)}</span></span></div>
+      <span class="grow"></span>
+      <span class="meta-t">${c.variables_active} of ${c.variables_total} variables</span>
+      ${statusBadge(c.status, c.status !== 'Online' ? c.status_reason : '')}
+      <div style="position:relative">
+        <button class="kebab" data-act="menu" data-id="${esc(c.id)}" aria-label="More actions for ${esc(name)}" aria-haspopup="menu" aria-expanded="${menuOpen}">${I.kebab}</button>
+        ${menuOpen ? `<div class="menu" role="menu"><button role="menuitem" data-act="addVars" data-id="${esc(c.id)}">${I.plus} Add Variables</button><button role="menuitem" class="menu-danger" data-act="askDel" data-id="${esc(c.id)}">${I.trash} Remove Asset</button></div>` : ''}
+      </div>
+      <span class="chev">${I.chevron}</span>
+    </div>
+  </section>`;
+}
+
+/* ---------- an asset's page ---------- */
 function cfgInfo(c) {
   const r = c.root;
-  return `<div class="kv">
-    <div><span class="k">Configuration :</span><b style="font-weight:600">${esc(c.name)}</b></div>
-    <div><span class="k">Status :</span>${statusDot(c.status)}</div>
-    <div><span class="k">Variables :</span><span>${c.variables_active} of ${c.variables_total} onboarded</span></div>
-    <div class="span2"><span class="k">Device :</span>${r ? crumbs(parts(r.browse_path)) + (r.parts > 1 ? `<span class="muted small" style="white-space:nowrap">· ${r.parts} parts</span>` : '') : '<span class="muted">–</span>'}</div>
-    <div><span class="k">Credentials :</span><span>${esc(creds(c))}</span></div>
-    <div class="span2"><span class="k">Server :</span><span class="mono" style="font-size:13px;overflow-wrap:anywhere">${esc(c.endpoint_url)}</span></div>
-  </div>${c.status !== 'Online' && c.status_reason ? `<div class="note">${esc(c.status_reason)}</div>` : ''}`;
+  const items = [
+    ['Configuration', `<b style="font-weight:600">${esc(c.name)}</b>`],
+    ['Status', statusBadge(c.status)],
+    ['Variables', `${c.variables_active} of ${c.variables_total} onboarded`],
+    ['Credentials', esc(creds(c))],
+    ['Server', `<span class="mono" style="font-size:13px">${esc(c.endpoint_url)}</span>`, true],
+    ['Asset', r ? crumbs(parts(r.browse_path)) + (r.parts > 1 ? ` <span class="meta-t" style="white-space:nowrap">· ${r.parts} parts</span>` : '') : '–', true]];
+  return `<div class="kv">${items.map(([k, v, wide]) => `<div${wide ? ' class="span2"' : ''}><span class="meta-t">${k}</span><span class="v">${v}</span></div>`).join('')}</div>
+    ${c.status !== 'Online' && c.status_reason ? `<div class="note"><div class="alert warn" role="status">${I.alert}<span>${esc(c.status_reason)}</span></div></div>` : ''}`;
 }
 
 /** The configuration's device: what the server says about it, and that it says nothing more. */
@@ -260,67 +473,49 @@ function deviceInfo(c) {
     ['Asset id', d.asset_id], ['Hardware', d.hardware_revision], ['Software', d.software_revision]].filter(([, v]) => v && v.trim());
   const type = d.type && d.type !== 'BaseObjectType' ? d.type : null;
   const rows = [['Device', d.name], ['Type', type], ['Part of', d.part_of], ...nameplate].filter(([, v]) => v);
-  return `<section class="device" aria-label="Device"><div class="kv">${rows.map(([k, v], i) => `<div><span class="k">${k} :</span>${i ? `<span style="overflow-wrap:anywhere">${esc(v)}</span>` : `<b style="font-weight:600" title="${esc(d.path || '')}">${esc(v)}</b>`}</div>`).join('')}</div>
-    ${nameplate.length ? '' : '<div class="note">The server does not provide a manufacturer, model or serial number for this device.</div>'}</section>`;
+  return `<section class="device" aria-label="Device"><div class="kv">${rows.map(([k, v], i) => `<div><span class="meta-t">${k}</span>${i ? `<span class="v">${esc(v)}</span>` : `<span class="v" style="font-weight:600" title="${esc(d.path || '')}">${esc(v)}</span>`}</div>`).join('')}</div>
+    ${nameplate.length ? '' : '<div class="note meta-t">The server does not provide a manufacturer, model or serial number for this device.</div>'}</section>`;
 }
 
-function clientLine() {
-  const cl = S.client;
-  if (!cl) return '<span class="muted small">Waiting for the first check of the OPC UA client…</span>';
-  if (!cl.reachable) return '<span class="small" style="color:var(--danger)">The OPC UA client does not answer.</span>';
-  return `<span class="muted small">OPC UA client: <span class="mono">${esc(cl.endpoint_url || '–')}</span> · ${statusDot(cl.connected ? 'Connected' : (cl.state || 'Disconnected').toLowerCase().replace(/^./, (x) => x.toUpperCase()))}</span>`;
-}
-
-function viewList() {
-  const q = S.q.trim().toLowerCase();
-  const list = S.configs.filter((c) => !q || [c.name, c.root && c.root.browse_path, c.endpoint_url].join(' ').toLowerCase().includes(q));
+function viewDetail() {
+  const c = cfg(), name = assetName(c);
   let body;
-  if (!S.loaded) body = S.error ? `<div class="empty"><span class="err">${esc(S.error)}</span><span>Retrying…</span></div>` : '<div class="empty" role="status">Loading configurations…</div>';
-  else if (!S.configs.length) body = '<div class="empty"><b style="color:var(--ink);font-size:15px">No configurations yet</b><span>Add one device of the OPC UA server the client is connected to, then onboard its variables.</span><button class="btn btn-primary" data-act="add">+ Add configuration</button></div>';
-  else body = list.map((c) => `<button class="card cfg" data-act="open" data-id="${esc(c.id)}">${cfgInfo(c)}</button>`).join('') || '<div class="empty">No configurations match your search.</div>';
-  return `<div class="topbar"><b style="font-weight:600">Sclera VDMS</b><span class="muted">/ Integrations /</span><b style="font-weight:600">OPC UA</b><span class="grow"></span>
-      <label class="search">${searchIcon}<input id="q" data-model="q" value="${esc(S.q)}" placeholder="Search configurations or devices" aria-label="Search configurations"></label></div>
-    <div class="wrap">
-      <div class="row"><h1>OPC UA configurations</h1><span class="grow"></span><button class="btn btn-pill" data-act="add">+ Add configuration</button></div>
-      <p class="muted" style="margin:-8px 0 0">One configuration = one device of the server with all its parts, and its credentials. Click a configuration to onboard its variables.</p>
-      <div class="row" style="margin-top:-8px">${clientLine()}</div>
-      ${S.loaded && S.error ? `<div class="hint bad" role="alert">Not refreshed: ${esc(S.error)}</div>` : ''}
-      ${body}
-    </div>`;
+  if (S.points === null) {
+    body = '<div class="loc-empty" role="status"><span class="spin"></span>Loading the onboarded variables…</div>';
+  } else if (!S.points.length) {
+    body = `<div class="empty"><span class="tile">${I.gauge}</span><b>No variables onboarded yet</b><span>This asset holds ${c.variables_total} variable${c.variables_total === 1 ? '' : 's'}${c.root && c.root.parts > 1 ? ` in ${c.root.parts} parts` : ''}. Pick the ones you want to monitor.</span><button class="btn btn-primary" data-act="pick" ${c.root ? '' : 'disabled'}>${I.plus} Onboard Variables</button></div>`;
+  } else {
+    const q = S.dq.trim().toLowerCase();
+    const vars = S.points.filter((p) => !q || (partName(asset(p.asset_id)) + ' ' + label(p)).toLowerCase().includes(q));
+    const live = c.status === 'Online' ? `${S.points.length} live` : `${S.points.length} onboarded · last values stored by VDMS`;
+    body = `<div class="row"><h2>Onboarded Variables</h2><span class="badge neutral">${S.points.length}</span><span class="meta-t">${live} · click a dial for its part</span><span class="grow"></span>
+        <label class="search">${I.search}<input id="dq" data-model="dq" value="${esc(S.dq)}" placeholder="Search parts or variables" aria-label="Search parts or variables"></label></div>
+      <section class="loc" aria-label="Onboarded variables"><div class="loc-body">${vars.length ? `<div class="dial-row">${vars.map(dial).join('')}</div>` : '<div class="muted" style="padding:24px;text-align:center">No variables match your search.</div>'}</div></section>`;
+  }
+  return viewShell(`<div class="row" style="align-items:flex-start;gap:12px">
+      <button class="iconbtn" data-act="back" aria-label="Back to the assets" title="Back">${I.back}</button>
+      <div class="grow" style="min-width:0"><h1>${esc(name)}</h1><div style="margin-top:4px">${c.root ? crumbs(parts(c.root.browse_path)) : ''}</div></div>
+      <div class="row"><button class="btn btn-primary" data-act="pick" ${c.root ? '' : 'disabled'}>${I.plus} Onboard Variables</button><button class="btn" data-act="edit">${I.edit} Edit Configuration</button><button class="btn btn-danger" data-act="askDel" data-id="${esc(c.id)}">${I.trash} Delete</button></div></div>
+    ${S.error ? `<div class="alert err" role="alert">${I.alert}<span>Not refreshed: ${esc(S.error)}</span></div>` : ''}
+    <div class="card">${cfgInfo(c)}${deviceInfo(c)}</div>
+    ${body}`, name);
 }
 
 /** A dial, labelled with the part the variable belongs to (LIX001) and below it the variable (Output). */
 function dial(p) {
   const out = outOfRange(p), good = isGood(p), state = stateLabel(p), part = partName(asset(p.asset_id));
-  const flag = !good ? `<span class="tag bad">${esc(p.status_code.replace(/_.*/, ''))}</span>` : out ? '<span class="tag bad">Out of range</span>' : '';
-  const aria = `${part} ${label(p)}: ${shown(p, 60)}${p.unit ? ' ' + p.unit : ''}${!good ? ', status ' + p.status_code : ''}${out ? ', out of range' : ''}`;
-  return `<button class="circle" style="border-color:${ring(p)}" data-act="part" data-id="${esc(p.asset_id)}" aria-label="${esc(aria)}">
-    <span class="n">${esc(part)}</span><span class="vn">${esc(label(p))}</span>
-    <span class="v">${esc(state === null ? shown(p, 18) : state.length > 18 ? state.slice(0, 18) + '…' : state)}</span><span class="g">${state !== null ? esc(asText(p.value)) + ' · ' : p.unit ? esc(p.unit) + ' · ' : ''}${esc(ago(p.timestamp || p.source_timestamp))}</span>${flag}</button>`;
-}
-
-function viewDetail() {
-  const c = cfg();
-  let body;
-  if (S.points === null) {
-    body = '<div class="empty" role="status">Loading the onboarded variables…</div>';
-  } else if (!S.points.length) {
-    body = `<div class="empty"><b style="color:var(--ink);font-size:15px">No variables onboarded yet</b><span>This device holds ${c.variables_total} variable${c.variables_total === 1 ? '' : 's'}${c.root && c.root.parts > 1 ? ` in ${c.root.parts} parts` : ''}. Pick the ones you want to monitor.</span><button class="btn btn-primary" data-act="pick" ${c.root ? '' : 'disabled'}>+ Onboard variables</button></div>`;
-  } else {
-    const q = S.dq.trim().toLowerCase();
-    const vars = S.points.filter((p) => !q || (partName(asset(p.asset_id)) + ' ' + label(p)).toLowerCase().includes(q));
-    const live = c.status === 'Online' ? `${S.points.length} live` : `${S.points.length} onboarded · last values stored by VDMS`;
-    body = `<div class="row"><h2>Onboarded variables</h2><span class="muted small">${live} · click a dial for its part</span><span class="grow"></span>
-        <label class="search">${searchIcon}<input id="dq" data-model="dq" value="${esc(S.dq)}" placeholder="Search parts or variables" aria-label="Search parts or variables"></label></div>
-      <div class="dials">${vars.map(dial).join('') || '<div class="muted">No variables match your search.</div>'}</div>`;
-  }
-  return `<div class="topbar"><b style="font-weight:600">Sclera VDMS</b><span class="muted">/ Integrations /</span><button class="link" data-act="back">OPC UA</button><span class="muted">/</span><b style="font-weight:600">${esc(c.name)}</b></div>
-    <div class="wrap">
-      ${S.error ? `<div class="hint bad" role="alert">Not refreshed: ${esc(S.error)}</div>` : ''}
-      <div class="card">${cfgInfo(c)}${deviceInfo(c)}
-        <div class="cardfoot"><button class="btn btn-primary" data-act="pick" ${c.root ? '' : 'disabled'}>+ Onboard variables</button><button class="btn" data-act="edit">Edit configuration</button><span class="grow"></span><button class="btn btn-danger" data-act="del">Delete</button></div></div>
-      ${body}
-    </div>`;
+  const big = state === null ? shown(p, 12) : state.length > 12 ? state.slice(0, 12) + '…' : state;
+  const [k2, v2, bad2] = !good ? ['Status', p.status_code, true]
+    : state !== null ? ['Raw value', asText(p.value), false]
+    : hasRange(p) ? [out ? 'Out of range' : 'Range', range(p), out]
+    : ['Data type', p.data_type || '–', false];
+  const aria = `${part} ${label(p)}: ${shown(p, 60)}${p.unit ? ' ' + p.unit : ''}${!good ? ', status ' + p.status_code : ''}${out ? ', out of range' : ''}. Open ${part}`;
+  return `<div class="dial"><button class="dial-face" style="border-color:${ring(p)}" data-act="part" data-id="${esc(p.asset_id)}" aria-label="${esc(aria)}" title="${esc(part + ' / ' + label(p))}">
+    <span class="dial-title"><span class="sdot" style="background:${!good || out ? 'var(--danger)' : 'var(--success)'}"></span><span class="tt">${esc(part)}</span></span>
+    <span class="dial-vals"><span class="dvn">${esc(label(p))}</span><span class="dv big${out ? ' out' : ''}">${esc(big)}${p.unit && state === null ? ' <small>' + esc(p.unit) + '</small>' : ''}</span>
+      <span class="dl">${k2}</span><span class="dv${bad2 ? ' out' : ''}">${esc(v2)}</span></span>
+    <span class="dial-age">${I.clock}${esc(ago(p.timestamp || p.source_timestamp))}</span>
+  </button></div>`;
 }
 
 /** The device details the server gives for a part, as columns; only what it provides. */
@@ -332,8 +527,8 @@ function partColumns(a) {
     ['Asset id', d && d.assetId], ['Hardware', plate.hardwareRevision], ['Software', plate.softwareRevision]]
     .map(([k, v]) => [k, asText(v)]).filter(([, v]) => v && v.trim());
   const nameplate = ['manufacturer', 'model', 'serialNumber'].some((k) => asText(plate[k]));
-  return `${cols.length ? `<div class="pcols" aria-label="Device details">${cols.map(([k, v]) => `<div><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('')}</div>` : ''}
-    ${d && !nameplate ? '<div class="muted small">The server does not provide a manufacturer, model or serial number for this part.</div>' : ''}`;
+  return `${cols.length ? `<div class="pcols" aria-label="Device details">${cols.map(([k, v]) => `<div><span class="meta-t">${k}</span><span class="v">${esc(v)}</span></div>`).join('')}</div>` : ''}
+    ${d && !nameplate ? '<div class="meta-t">The server does not provide a manufacturer, model or serial number for this part.</div>' : ''}`;
 }
 
 /** One variable of a part: its name as a small header, the live value below it. */
@@ -341,7 +536,7 @@ function tile(p) {
   const good = isGood(p), out = outOfRange(p), state = stateLabel(p);
   const value = state === null ? shown(p, 24) : `${state.length > 24 ? state.slice(0, 24) + '…' : state}`;
   const status = !good ? `<span style="color:var(--danger)">${esc(p.status_code)}</span>` : out ? '<span style="color:var(--danger)">Out of range</span>' : 'Good';
-  return `<button class="tile" style="border-left-color:${ring(p)}" data-act="meta" data-id="${esc(p.id)}" aria-label="${esc(`${label(p)}: ${shown(p, 60)}${p.unit ? ' ' + p.unit : ''}`)}">
+  return `<button class="vtile" style="border-left-color:${ring(p)}" data-act="meta" data-id="${esc(p.id)}" aria-label="${esc(`${label(p)}: ${shown(p, 60)}${p.unit ? ' ' + p.unit : ''}`)}">
     <span class="th">${esc(label(p))}${p.unit ? ` · ${esc(p.unit)}` : ''}</span>
     <span class="tv">${esc(value)}</span>
     <span class="ts">${state !== null ? esc(asText(p.value)) + ' · ' : ''}${status} · ${esc(ago(p.timestamp || p.source_timestamp))}</span></button>`;
@@ -355,35 +550,47 @@ function viewPart() {
   const own = (S.points || []).filter((p) => p.asset_id === a.id);
   const others = (a.points || []).length - own.length;
   const isRoot = !a.parent_asset_id && S.assets.length > 1, live = cfg() && cfg().status === 'Online' ? 'live' : 'onboarded, last values stored by VDMS';
-  return `<div class="scrim" id="partScrim" data-act="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="partt" style="max-width:980px">
-    <div class="row"><h2 id="partt">${esc(name)}</h2>${display && display !== name ? `<span class="muted">${esc(display)}</span>` : ''}${isRoot ? '<span class="tag r">The device itself</span>' : ''}<span class="grow"></span><button class="link" data-act="closePart" aria-label="Close" style="padding:6px">${closeIcon}</button></div>
-    ${crumbs(parts(a.browse_path))}
-    ${partColumns(a)}
-    <div class="row"><h2 style="font-size:14px">Onboarded variables of ${esc(name)}</h2><span class="muted small">${own.length} ${live}${others > 0 ? ` · ${others} more not onboarded` : ''} · click one for its metadata</span></div>
-    <div class="tiles" id="partTiles">${own.map(tile).join('') || '<div class="muted">None of its variables is onboarded.</div>'}</div>
-    <div class="row"><span class="grow"></span><button class="btn btn-primary" data-act="closePart">Done</button></div>
+  return `<div class="scrim" id="partScrim" data-act="scrim"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="partt" style="max-width:980px">
+    <div class="dhead"><h2 id="partt">${esc(name)}</h2>${display && display !== name ? `<span class="muted">${esc(display)}</span>` : ''}${isRoot ? '<span class="badge info">The device itself</span>' : ''}<span class="grow"></span><button class="iconbtn" data-act="closePart" aria-label="Close">${I.close}</button></div>
+    <div class="dbody">
+      ${crumbs(parts(a.browse_path))}
+      ${partColumns(a)}
+      <div class="row"><h2 style="font-size:14px">Onboarded Variables of ${esc(name)}</h2><span class="meta-t">${own.length} ${live}${others > 0 ? ` · ${others} more not onboarded` : ''} · click one for its metadata</span></div>
+      <div class="vtiles" id="partTiles">${own.map(tile).join('') || '<div class="muted">None of its variables is onboarded.</div>'}</div>
+    </div>
+    <div class="dfoot"><span class="grow"></span><button class="btn btn-primary" data-act="closePart">Done</button></div>
   </div></div>`;
 }
 
-/** Whether the password may stay blank: the client is signed in as this user, or (edit) the saved one is kept. */
+/* ---------- Onboard Asset / Edit Configuration ---------- */
+/**
+ * Whether the password may stay blank: the client is signed in as this user on this server, or (edit)
+ * the saved one is used, on the configuration's own server.
+ */
 function passwordOptional(f) {
   if (f.auth !== 'UserName') return 'none';
   const user = f.user.trim(), cl = f.client;
-  if (cl && cl.reachable && cl.user_token_type === 'UserName' && cl.username === user) return 'client';
-  if (f.id !== null && f.hasPassword && f.origUser === user) return 'stored';
+  if (cl && cl.reachable && cl.user_token_type === 'UserName' && cl.username === user && sameServer(cl.endpoint_url, f.endpoint)) return 'client';
+  if (f.id !== null && f.hasPassword && f.origUser === user && sameServer(f.endpoint, f.origEndpoint)) return 'stored';
   return '';
 }
 
+/** The client's connection, and what connecting to the endpoint in the form does to it. */
 function clientNote(f) {
   const cl = f.client;
-  if (!cl) return '<div class="hint" role="status">Reading the OPC UA client’s connection…</div>';
-  if (!cl.reachable) return `<div class="hint bad" role="alert">The OPC UA client does not answer${cl.error ? ': ' + esc(cl.error) : ''}. A configuration needs it: start it and try again.</div>`;
-  const there = `The OPC UA client is ${esc((cl.state || 'disconnected').toLowerCase())} to <span class="mono">${esc(cl.endpoint_url)}</span>`;
-  if (f.id !== null && cl.endpoint_url && f.endpoint && cl.endpoint_url.replace(/\/+$/, '').toLowerCase() !== f.endpoint.replace(/\/+$/, '').toLowerCase()) {
-    return `<div class="hint warn" role="alert">${there}, not this configuration’s server. Connect the client to <span class="mono">${esc(f.endpoint)}</span> in its own page to change the device.</div>`;
+  if (!cl) return `<div class="alert neutral" role="status"><span class="spin"></span><span>Reading the OPC UA client’s connection…</span></div>`;
+  if (!cl.reachable) return `<div class="alert err" role="alert">${I.alert}<span>The OPC UA client does not answer${cl.error ? ': ' + esc(cl.error) : ''}. A configuration needs it: start it and try again.</span></div>`;
+  const there = `The OPC UA client is ${esc((cl.state || 'disconnected').toLowerCase())} to <span class="mono">${esc(cl.endpoint_url || '–')}</span>`;
+  const ep = f.endpoint.trim();
+  if (ep && cl.endpoint_url && !sameServer(cl.endpoint_url, ep)) {
+    // The client has one connection: the configurations of the server it leaves wait for it.
+    const left = S.configs.filter((c) => c.id !== f.id && sameServer(c.endpoint_url, cl.endpoint_url)).length;
+    return `<div class="alert warn" role="status">${I.alert}<span>${there}. Connecting moves it to <span class="mono">${esc(ep)}</span>${left
+      ? `: it has one connection, so the ${left} configuration${left === 1 ? '' : 's'} on its current server go${left === 1 ? 'es' : ''} Offline until it is connected there again. Their onboarded variables are kept.`
+      : '.'}</span></div>`;
   }
-  return `<div class="hint">${there}. A configuration uses that server; to use another, connect the client to it in its own page.
-    Connecting with other security or another user reconnects the client, for every configuration on this server.</div>`;
+  return `<div class="alert info">${I.alert}<span>${there}. Enter another server’s endpoint to onboard an asset of it.
+    Connecting with other security or another user reconnects the client, for every configuration on this server.</span></div>`;
 }
 
 /** Devices first; what the client took for test data, memory or a nameplate is closed, not gone. */
@@ -403,9 +610,9 @@ function deviceGroups(f, list, seen, searching) {
     const rows = closed ? all.filter((x) => x.node_id === f.node || x.configured_by.length) : all;
     const name = `${title} (${all.length})`;
     const head = id === 'other' && !searching
-      ? `<button class="link" id="otherToggle" data-act="toggleOther" aria-expanded="${!closed}">${closed ? '▸' : '▾'} ${name}</button>`
+      ? `<button class="btn btn-ghost btn-sm" id="otherToggle" data-act="toggleOther" aria-expanded="${!closed}">${closed ? '▸' : '▾'} ${name}</button>`
       : `<b style="font-weight:600">${name}</b>`;
-    return `<div class="group" role="group" aria-label="${title}"><div class="ghead">${head}<span class="muted small">${hint}${closed && rows.length ? ` · ${rows.length} shown` : ''}</span></div>${rows.map((x) => deviceRow(f, x, seen)).join('')}</div>`;
+    return `<div class="group" role="group" aria-label="${title}"><div class="grouphead">${head}<span class="meta-t">${hint}${closed && rows.length ? ` · ${rows.length} shown` : ''}</span></div>${rows.map((x) => deviceRow(f, x, seen)).join('')}</div>`;
   }).join('');
 }
 
@@ -417,17 +624,32 @@ function holds(x) {
   return `${vars} · ${x.names.join(', ')}${x.variables > x.names.length ? '…' : ''}`;
 }
 
+/** The other configurations of this server that onboard this asset already: an asset belongs to one. */
+const takenBy = (f, x) => x.configured_by.filter((u) => u.id !== f.id);
+
 function deviceRow(f, x, seen) {
   const on = f.node === x.node_id, group = groupOf(x);
-  const others = x.configured_by.filter((u) => u.id !== f.id);
+  const others = takenBy(f, x), taken = others.length > 0;
   const why = x.overridden ? `Set by a user. Automatic: ${x.auto_category}${x.reason ? ', ' + x.reason : ''}` : x.reason;
   const type = x.device && x.type_definition && x.type_definition !== 'BaseObjectType' && x.type_definition !== 'FolderType' ? x.type_definition : null;
-  const act = (category, text) => `<button class="btn" data-act="${category}" data-id="${esc(x.node_id)}" aria-label="${esc(text + ': ' + x.path)}" ${f.categoryBusy ? 'disabled' : ''}>${text}</button>`;
-  return `<div class="frow"><button class="folder ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-act="chooseNode" data-id="${esc(x.node_id)}" title="${esc([why, ...(x.evidence || [])].filter(Boolean).join('\n'))}"><span class="radio"></span>
-      <span style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1"><span class="row" style="gap:8px">${crumbs(parts(x.path))}${type ? `<span class="muted small">${esc(type)}</span>` : ''}</span><span class="muted small">${esc(holds(x))}</span>${why && (group !== 'devices' || x.overridden) ? `<span class="muted small">${esc(why)}</span>` : ''}${seen[x.path] > 1 ? `<span class="muted small mono">${esc(x.node_id)}</span>` : ''}</span>
-      ${others.length ? `<span class="tag ok" title="${esc('Used by ' + others.map((u) => u.name).join(', '))}">Configured</span>` : ''}</button>
+  const act = (category, text) => `<button class="btn btn-sm" data-act="${category}" data-id="${esc(x.node_id)}" aria-label="${esc(text + ': ' + x.path)}" ${f.categoryBusy ? 'disabled' : ''}>${text}</button>`;
+  const usedBy = others.map((u) => `“${u.name}”`).join(', ');
+  const hint = taken ? `Already onboarded as ${usedBy}: an asset belongs to one configuration` : [why, ...(x.evidence || [])].filter(Boolean).join('\n');
+  return `<div class="frow"><button class="folder ${on ? 'on' : ''}${taken ? ' taken' : ''}" role="radio" aria-checked="${on}" data-act="chooseNode" data-id="${esc(x.node_id)}" title="${esc(hint)}"${taken ? ' disabled aria-disabled="true"' : ''}><span class="radio"></span>
+      <span style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1"><span class="row" style="gap:8px"><b style="font-weight:600">${esc(parts(x.path).at(-1) || x.display_name)}</b>${type ? `<span class="meta-t">${esc(type)}</span>` : ''}</span>${crumbs(parts(x.path))}<span class="meta-t">${esc(holds(x))}</span>${why && (group !== 'devices' || x.overridden) ? `<span class="meta-t">${esc(why)}</span>` : ''}${seen[x.path] > 1 ? `<span class="meta-t mono">${esc(x.node_id)}</span>` : ''}</span>
+      ${taken ? `<span class="badge ok">Onboarded · ${esc(usedBy)}</span>` : ''}</button>
+    ${taken ? `<button class="btn btn-sm" data-act="openOnboarded" data-id="${esc(others[0].id)}" aria-label="${esc('Open ' + others[0].name)}">Open</button>` : ''}
     ${x.overridden ? act('deviceAuto', 'Reset') : (group !== 'devices' ? act('deviceShow', 'Show as device') : '') + (group !== 'other' ? act('deviceHide', 'Hide') : '')}</div>`;
 }
+
+/** Numbered steps; a finished step shows what was chosen in it. */
+function stepper(names, current, chosen) {
+  return `<div class="steps" role="list">${names.map((s, i) => {
+    const st = i + 1, cls = st === current ? 'on' : st < current ? 'ok' : '';
+    return `<span role="listitem" class="step ${cls}" aria-current="${st === current ? 'step' : 'false'}"><span class="stepn">${st < current ? '✓' : st}</span>${esc(s)}${st < current && chosen && chosen[i] ? `<span class="stepv">${esc(chosen[i])}</span>` : ''}</span>`;
+  }).join('<span class="stepline"></span>')}</div>`;
+}
+const NEW_STEPS = ['Configuration', 'Asset', 'Variables'], EDIT_STEPS = ['Server & Credentials', 'Asset'];
 
 function viewForm() {
   const f = S.form, edit = f.id !== null;
@@ -435,52 +657,63 @@ function viewForm() {
     const [value, text, disabled] = Array.isArray(o) ? o : [o, o, false];
     return `<option value="${esc(value)}"${value === f[id] ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(text)}</option>`;
   }).join('')}</select>`;
-  let body;
+  const chosen = f.options && f.node ? f.options.devices.find((x) => x.node_id === f.node) : null;
+  let body, foot;
   if (f.step === 1) {
     const policies = POLICIES.includes(f.policy) ? POLICIES : [f.policy, ...POLICIES];
     const optional = passwordOptional(f);
     const blankHint = optional === 'client' ? 'Leave blank to keep the client’s sign-in' : optional === 'stored' ? 'Leave blank to keep the saved password' : '';
-    const ready = f.client && f.client.reachable && f.endpoint;
+    const ready = f.client && f.client.reachable && f.endpoint.trim();
+    const moved = edit && f.endpoint.trim() && !sameServer(f.endpoint, f.origEndpoint);
     body = `${clientNote(f)}<div class="grid2">
-        <label class="field"><span>Configuration name <span class="req">*</span></span><input class="input" id="fname" data-model="form.name" value="${esc(f.name)}" placeholder="e.g. Boiler #1 · Flow controller" maxlength="255"></label>
-        <label class="field">Server endpoint (the OPC UA client’s)<input class="input mono" style="font-size:13px" id="fep" value="${esc(f.endpoint)}" readonly placeholder="Read from the OPC UA client"></label>
-        <label class="field">Security mode${sel('mode', ['None', 'Sign', 'SignAndEncrypt'])}</label>
-        ${f.mode === 'None' ? '<span></span>' : `<label class="field">Security policy${sel('policy', policies)}</label>`}
+        <label class="field"><span>Configuration Name <span class="req" aria-hidden="true">*</span></span><input class="input" id="fname" data-model="form.name" value="${esc(f.name)}" placeholder="e.g. Boiler #1 · Flow controller" maxlength="255" aria-required="true"></label>
+        <label class="field"><span>Server Endpoint URL <span class="req" aria-hidden="true">*</span></span><input class="input mono" style="font-size:13px" id="fep" data-model="form.endpoint" value="${esc(f.endpoint)}" placeholder="opc.tcp://host:port/path" spellcheck="false" autocomplete="off" aria-required="true"></label>
+        ${moved ? `<div class="alert warn" role="status" style="grid-column:1/-1">${I.alert}<span>This configuration is on <span class="mono">${esc(f.origEndpoint)}</span>. Another server means another asset: choose one of its assets in the next step. The variables onboarded from ${esc(parts(f.origPath).at(-1) || 'the old asset')} are removed when you save.</span></div>` : ''}
+        <label class="field">Security Mode${sel('mode', ['None', 'Sign', 'SignAndEncrypt'])}</label>
+        ${f.mode === 'None' ? '<span></span>' : `<label class="field">Security Policy${sel('policy', policies)}</label>`}
         <label class="field">Authentication${sel('auth', [['Anonymous', 'Anonymous'], ['UserName', 'Username & password'], ['Certificate', 'Certificate (not supported by the client)', true]])}</label><span></span>
-        ${f.auth === 'UserName' ? `<label class="field"><span>Username <span class="req">*</span></span><input class="input" id="fuser" data-model="form.user" value="${esc(f.user)}" autocomplete="off"></label>
-          <label class="field"><span>Password ${optional ? '' : '<span class="req">*</span>'}</span><input class="input" type="password" id="fpass" data-model="form.pass" value="${esc(f.pass)}" autocomplete="new-password" placeholder="${esc(blankHint)}"></label>` : ''}
       </div>
-      ${f.error ? `<div class="err" role="alert">${esc(f.error)}</div>` : ''}
-      ${f.progress ? `<div class="muted small" role="status">${esc(f.progress)}</div>` : ''}
-      <div class="row"><span class="grow"></span><button class="btn" data-act="closeForm">Cancel</button><button class="btn btn-primary" data-act="connect" ${ready && !f.busy ? '' : 'disabled'}>${f.busy ? 'Connecting…' : 'Connect & find devices →'}</button></div>`;
+      ${f.auth === 'UserName' ? `<div class="fieldset"><div class="grid2">
+        <label class="field"><span>Username <span class="req" aria-hidden="true">*</span></span><input class="input" id="fuser" data-model="form.user" value="${esc(f.user)}" autocomplete="off"></label>
+        <label class="field"><span>Password ${optional ? '' : '<span class="req" aria-hidden="true">*</span>'}</span><input class="input" type="password" id="fpass" data-model="form.pass" value="${esc(f.pass)}" autocomplete="new-password" placeholder="${esc(blankHint)}"></label></div></div>` : ''}
+      ${f.error ? `<div class="alert err" role="alert">${I.alert}<span>${esc(f.error)}</span></div>` : ''}
+      ${f.progress ? `<div class="row meta-t" role="status"><span class="spin"></span>${esc(f.progress)}</div>` : ''}`;
+    foot = `<span class="meta-t">The OPC UA client’s connection is checked when you continue.</span><span class="grow"></span><button class="btn" data-act="closeForm">Cancel</button>
+      <button class="btn btn-primary" data-act="connect" ${ready && !f.busy ? '' : 'disabled'}>${f.busy ? '<span class="spin"></span>Connecting…' : 'Connect & find assets →'}</button>`;
   } else {
     const q = f.fq.trim().toLowerCase(), all = f.options.devices;
     const list = all.filter((x) => !q || (x.path + ' ' + x.names.join(' ')).toLowerCase().includes(q));
     // Some servers have several Objects on one path (condition instances): their NodeId tells them apart.
     const seen = {};
     all.forEach((x) => { seen[x.path] = (seen[x.path] || 0) + 1; });
-    const current = edit && f.node === f.origNode && !all.some((x) => x.node_id === f.node);
-    body = `<div class="row"><span class="muted small">Each device is listed once, with all its parts; folders of values that belong to no device are listed on their own: ${all.length} on <span class="mono">${esc(f.options.endpoint_url)}</span>.</span><span class="grow"></span>
-        <label class="search" style="min-width:220px">${searchIcon}<input id="fq" data-model="form.fq" value="${esc(f.fq)}" placeholder="Filter devices" aria-label="Filter devices"></label></div>
-      ${current ? `<div class="hint" role="status">This configuration was made from ${crumbs(parts(f.origPath))}, which is not in this list (it was chosen as a folder before devices were listed). Save keeps it; choosing a device replaces it.</div>` : ''}
-      <div class="list" id="deviceList" role="radiogroup" aria-label="Devices">${list.length ? deviceGroups(f, list, seen, !!q) : `<div class="muted">${all.length ? 'No devices match.' : 'The client found no devices or values on this server.'}</div>`}</div>
-      ${edit && f.node !== f.origNode ? '<div class="err">Changing the device removes the variables onboarded from the old one.</div>' : ''}
-      ${f.error ? `<div class="err" role="alert">${esc(f.error)}</div>` : ''}
-      <div class="row"><button class="btn" data-act="toStep1">← Back</button><span class="grow"></span><button class="btn" data-act="closeForm">Cancel</button><button class="btn btn-primary" data-act="saveForm" ${f.node && !f.busy ? '' : 'disabled'}>${f.busy ? 'Saving…' : edit ? 'Save' : 'Save configuration'}</button></div>`;
+    const otherServer = edit && !sameServer(f.options.endpoint_url, f.origEndpoint);
+    const current = edit && !otherServer && f.node === f.origNode && !all.some((x) => x.node_id === f.node);
+    body = `<div class="row"><span class="meta-t grow">An asset is a device with all its parts; folders of values that belong to no device are listed on their own: ${all.length} on <span class="mono">${esc(f.options.endpoint_url)}</span>.</span>
+        <label class="search" style="min-width:240px">${I.search}<input id="fq" data-model="form.fq" value="${esc(f.fq)}" placeholder="Filter assets" aria-label="Filter assets"></label></div>
+      ${current ? `<div class="alert info" role="status">${I.alert}<span>This configuration was made from ${esc(f.origPath)}, which is not in this list (it was chosen as a folder before devices were listed). Save keeps it; choosing an asset replaces it.</span></div>` : ''}
+      <div class="folders" id="deviceList" role="radiogroup" aria-label="Assets">${list.length ? deviceGroups(f, list, seen, !!q) : `<div class="muted">${all.length ? 'No assets match.' : 'The client found no devices or values on this server.'}</div>`}</div>
+      ${otherServer ? `<div class="alert warn" role="status">${I.alert}<span>Another server: the asset you choose replaces ${esc(parts(f.origPath).at(-1) || 'the old one')} of <span class="mono">${esc(f.origEndpoint)}</span>, and the variables onboarded from it are removed.</span></div>`
+        : edit && f.node !== f.origNode ? `<div class="alert warn" role="status">${I.alert}<span>Changing the asset removes the variables onboarded from the old one.</span></div>` : ''}
+      ${f.error ? `<div class="alert err" role="alert">${I.alert}<span>${esc(f.error)}</span></div>` : ''}`;
+    foot = `<button class="btn" data-act="toStep1">← Back</button><span class="grow"></span><button class="btn" data-act="closeForm">Cancel</button>
+      <button class="btn btn-primary" data-act="saveForm" ${f.node && !f.busy ? '' : 'disabled'}>${f.busy ? '<span class="spin"></span>Saving…' : edit ? 'Save' : 'Save & Next: Variables →'}</button>`;
   }
-  return `<div class="scrim" data-act="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="ft" style="max-width:820px">
-    <div class="row"><h2 id="ft">${edit ? 'Edit configuration' : 'Add configuration'}</h2><span class="grow"></span><button class="link" data-act="closeForm" aria-label="Close" style="padding:6px">${closeIcon}</button></div>
-    <div class="steps"><span class="step ${f.step === 1 ? 'on' : 'ok'}">${f.step === 2 ? '✓ ' : ''}1 Server &amp; credentials</span><span class="step ${f.step === 2 ? 'on' : ''}">2 Device</span></div>
-    ${body}</div></div>`;
+  const steps = edit ? stepper(EDIT_STEPS, f.step, [f.endpoint]) : stepper(NEW_STEPS, f.step, [f.name.trim(), chosen ? parts(chosen.path).at(-1) : '']);
+  return `<div class="scrim" data-act="scrim"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ft" style="max-width:880px">
+    <div class="dhead">${S.settings ? `<button class="iconbtn" data-act="closeForm" aria-label="Back to the configurations" title="Back">${I.back}</button>` : ''}<h2 id="ft">${edit ? 'Edit Configuration' : 'Onboard Asset'}</h2><span class="grow"></span><button class="iconbtn" data-act="closeForm" aria-label="Close">${I.close}</button></div>
+    <div class="dbody">${steps}${body}</div>
+    <div class="dfoot">${foot}</div>
+  </div></div>`;
 }
 
+/* ---------- Onboard Variables (step 3 of Onboard Asset) ---------- */
 function viewPick() {
   const c = cfg(), p = S.pick;
   let content;
   if (p.loading) {
-    content = '<div class="empty" role="status">Reading the device’s variables and their current values…</div>';
+    content = '<div class="loc-empty" role="status"><span class="spin"></span>Reading the asset’s variables and their current values…</div>';
   } else if (p.loadError) {
-    content = `<div class="hint bad" role="alert">${esc(p.loadError)}</div>`;
+    content = `<div class="alert err" role="alert">${I.alert}<span>${esc(p.loadError)}</span></div>`;
   } else {
     const q = p.q.trim().toLowerCase();
     const rows = p.vars.filter((v) => !q || (v.part + ' ' + label(v)).toLowerCase().includes(q));
@@ -488,27 +721,29 @@ function viewPick() {
     const many = new Set(p.vars.map((v) => v.asset_id)).size > 1;
     const free = rows.filter((v) => !v.is_active);
     const allOn = free.length > 0 && free.every((v) => p.sel[v.id]);
-    content = `${p.note ? `<div class="hint warn" role="status">${esc(p.note)}</div>` : ''}
-    <div class="scroll" id="pickScroll"><table><thead><tr><th style="width:36px"><button class="check ${allOn ? 'on' : ''}" data-act="pickAll" aria-label="Select all" ${free.length ? '' : 'disabled'}>${allOn ? '✓' : ''}</button></th><th>Variable</th><th>Current value</th><th>Unit</th><th>Range</th><th>Data type</th><th>Access</th></tr></thead><tbody>
+    content = `${p.note ? `<div class="alert warn" role="status">${I.alert}<span>${esc(p.note)}</span></div>` : ''}
+    <div class="scroll" id="pickScroll"><table class="vlist"><thead><tr><th style="width:44px"><button class="check ${allOn ? 'on' : ''}" data-act="pickAll" aria-label="Select all" ${free.length ? '' : 'disabled'}>${allOn ? '✓' : ''}</button></th><th>Variable</th><th>Current Value</th><th>Unit</th><th>Range</th><th>Data Type</th><th>Access</th></tr></thead><tbody>
       ${rows.map((v, i) => {
         const s = !!p.sel[v.id];
         const head = many && (i === 0 || rows[i - 1].asset_id !== v.asset_id)
-          ? `<tr class="ph"><td></td><td colspan="6"><b style="font-weight:600">${esc(parts(v.part_path).at(-1) || v.part)}</b> <span class="muted mono">${esc(v.part_path || '')}</span></td></tr>` : '';
-        return `${head}<tr class="${v.is_active ? 'done' : s ? 'sel' : ''}"><td>${v.is_active ? '<span class="tag ok">Onboarded</span>' : `<button class="check ${s ? 'on' : ''}" data-act="pickOne" data-id="${esc(v.id)}" aria-pressed="${s}" aria-label="Select ${esc(label(v))}">${s ? '✓' : ''}</button>`}</td>
-        <td style="font-weight:600">${esc(label(v))}${v.nameplate ? ' <span class="tag r" title="Describes the device, not a value of it">Nameplate</span>' : ''}</td><td class="mono val">${esc(shown(v, 48))}${v.status_code && !isGood(v) ? ` <span class="tag bad">${esc(v.status_code)}</span>` : ''}</td><td class="muted">${esc(v.unit || '–')}</td><td class="muted">${esc(range(v))}</td><td class="muted">${esc(v.data_type || '–')}</td><td><span class="tag ${v.writable ? 'rw' : 'r'}">${v.writable ? 'Read/Write' : 'Read'}</span></td></tr>`;
+          ? `<tr class="ghead"><td></td><td colspan="6"><b style="font-weight:600">${esc(parts(v.part_path).at(-1) || v.part)}</b> <span class="meta-t mono">${esc(v.part_path || '')}</span></td></tr>` : '';
+        return `${head}<tr class="${v.is_active ? 'done' : s ? 'sel' : ''}"><td>${v.is_active ? `<span class="badge ok" title="Already onboarded">${I.check}</span>` : `<button class="check ${s ? 'on' : ''}" data-act="pickOne" data-id="${esc(v.id)}" aria-pressed="${s}" aria-label="Select ${esc(label(v))}">${s ? '✓' : ''}</button>`}</td>
+        <td style="font-weight:600">${esc(label(v))}${v.is_active ? ' <span class="meta-t">· Onboarded</span>' : ''}${v.nameplate ? ' <span class="badge info" title="Describes the device, not a value of it">Nameplate</span>' : ''}</td><td class="mono val" style="font-size:13px">${esc(shown(v, 48))}${v.status_code && !isGood(v) ? ` <span class="badge err">${esc(v.status_code)}</span>` : ''}</td><td class="muted">${esc(v.unit || '–')}</td><td class="muted mono" style="font-size:13px">${esc(range(v))}</td><td class="muted">${esc(v.data_type || '–')}</td><td><span class="badge ${v.writable ? 'warn' : 'info'}">${v.writable ? 'Read/Write' : 'Read'}</span></td></tr>`;
       }).join('') || '<tr><td colspan="7" class="muted" style="padding:20px 16px">No variables match.</td></tr>'}
     </tbody></table></div>`;
   }
   const n = Object.values(p.sel).filter(Boolean).length;
-  return `<div class="scrim" data-act="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="pt" style="max-width:980px">
-    <div class="row"><h2 id="pt">Onboard variables</h2><span class="grow"></span><button class="link" data-act="closePick" aria-label="Close" style="padding:6px">${closeIcon}</button></div>
-    <div class="row">${c.root ? crumbs(parts(c.root.browse_path)) : ''}<span class="grow"></span><label class="search" style="min-width:220px">${searchIcon}<input id="pq" data-model="pick.q" value="${esc(p.q)}" placeholder="Search parts or variables" aria-label="Search parts or variables"></label></div>
-    ${content}
-    ${p.error ? `<div class="err" role="alert">${esc(p.error)}</div>` : ''}
-    <div class="row"><span class="muted">${n} selected</span><span class="grow"></span><button class="btn" data-act="closePick">Cancel</button><button class="btn btn-primary" data-act="doOnboard" ${n && !p.busy ? '' : 'disabled'}>${p.busy ? 'Onboarding…' : `Onboard ${n || ''} variable${n === 1 ? '' : 's'}`}</button></div>
+  return `<div class="scrim" data-act="scrim"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pt" style="max-width:1080px">
+    <div class="dhead"><h2 id="pt">${p.wizard ? 'Onboard Asset' : 'Onboard Variables'}</h2><span class="grow"></span><button class="iconbtn" data-act="closePick" aria-label="Close">${I.close}</button></div>
+    <div class="dbody">${p.wizard ? stepper(NEW_STEPS, 3, [c.name, assetName(c)]) : ''}
+      <div class="row">${c.root ? crumbs(parts(c.root.browse_path)) : ''}<span class="grow"></span><label class="search" style="min-width:240px">${I.search}<input id="pq" data-model="pick.q" value="${esc(p.q)}" placeholder="Search parts or variables" aria-label="Search parts or variables"></label></div>
+      ${content}
+      ${p.error ? `<div class="alert err" role="alert">${I.alert}<span>${esc(p.error)}</span></div>` : ''}</div>
+    <div class="dfoot"><span class="muted">${n} selected</span><span class="grow"></span><button class="btn" data-act="closePick">Cancel</button><button class="btn btn-primary" data-act="doOnboard" ${n && !p.busy ? '' : 'disabled'}>${p.busy ? '<span class="spin"></span>Onboarding…' : `Onboard ${n || ''} Variable${n === 1 ? '' : 's'}`}</button></div>
   </div></div>`;
 }
 
+/* ---------- a variable's metadata ---------- */
 function viewMeta() {
   const c = cfg(), p = point(S.meta);
   if (!p) return '';
@@ -517,39 +752,74 @@ function viewMeta() {
   const value = asText(p.value);
   const cut = value !== null && p.value_length > value.length;
   const m = [
-    ['Value', `<span class="mono" style="font-size:16px;font-weight:600">${esc(value === null ? '–' : stateLabel(p) ? `${stateLabel(p)} (${value})` : value + (cut ? '…' : ''))} ${esc(p.unit || '')}</span>${cut ? `<span class="muted small">${p.value_length} characters, shortened here. <a class="link" href="/api/opcua/attributes/${enc(p.id)}" target="_blank" rel="noopener">Open the full value</a></span>` : ''}`],
-    ['Status', `<span style="color:${good ? 'var(--success)' : 'var(--danger)'}">${esc(statusText)}</span>${out ? ' <span class="tag rw">Out of range</span>' : ''}`],
-    ['Source timestamp', fmtTime(p.source_timestamp)],
-    ['Data type', esc(p.data_type || '–')], ['Engineering unit', esc(p.unit || '–')], ['EU range', esc(range(p))],
-    ['Access', p.writable ? 'Read / Write' : 'Read'], ['Description', esc(p.description || '–')], ['Stored by VDMS', fmtTime(p.timestamp)],
-    ['Node Id', `<span class="mono small">${esc(p.node_id)}</span>`],
+    ['Value', `<span class="mono" style="font-size:16px;font-weight:600">${esc(value === null ? '–' : stateLabel(p) ? `${stateLabel(p)} (${value})` : value + (cut ? '…' : ''))} ${esc(p.unit || '')}</span>${cut ? `<span class="meta-t">${p.value_length} characters, shortened here. <a class="clink" href="/api/opcua/attributes/${enc(p.id)}" target="_blank" rel="noopener">Open the full value</a></span>` : ''}`],
+    ['Status', `<span class="badge ${good ? 'ok' : 'err'}">${esc(statusText)}</span>${out ? ' <span class="badge err">Out of range</span>' : ''}`],
+    ['Source Timestamp', `<span class="mono" style="font-size:13px">${fmtTime(p.source_timestamp)}</span>`],
+    ['Data Type', esc(p.data_type || '–')], ['Engineering Unit', esc(p.unit || '–')], ['EU Range', `<span class="mono" style="font-size:13px">${esc(range(p))}</span>`],
+    ['Access', `<span class="badge ${p.writable ? 'warn' : 'info'}">${p.writable ? 'Read / Write' : 'Read'}</span>`], ['Description', esc(p.description || '–')], ['Stored by VDMS', `<span class="mono" style="font-size:13px">${fmtTime(p.timestamp)}</span>`],
+    ['Node Id', `<span class="mono" style="font-size:12px">${esc(p.node_id)}</span>`],
     ['Part', esc(partName(asset(p.asset_id)) || '–')],
     ...(p.state_labels ? [['States', esc(Object.entries(p.state_labels).map(([v, l]) => `${v} = ${l}`).join(', '))]] : []),
     ...(p.definition ? [['Definition', esc(p.definition)]] : []),
     ['Configuration', esc(c.name)],
     ['Path', p.browse_path ? crumbs(parts(p.browse_path)) : '–', true]];
-  return `<div class="scrim" data-act="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt" style="max-width:820px">
-    <div class="row"><h2 id="mt">${esc(label(p))}</h2><span class="grow"></span><button class="link" data-act="closeMeta" aria-label="Close" style="padding:6px">${closeIcon}</button></div>
-    <div class="meta">${m.map(([k, x, wide]) => `<div${wide ? ' class="wide"' : ''}><span class="k">${k}</span><span class="v">${x}</span></div>`).join('')}</div>
-    ${p.writable ? `<div class="row" style="align-items:flex-end"><label class="field" style="flex:1;max-width:320px">Write new value${p.unit ? ' (' + esc(p.unit) + ')' : ''}<input class="input mono" id="wv" data-model="metaValue" value="${esc(S.metaValue)}"></label><button class="btn" data-act="write" ${S.metaBusy ? 'disabled' : ''}>${S.metaBusy ? 'Writing…' : 'Write'}</button></div>` : ''}
-    <div class="row"><button class="btn btn-danger" data-act="unboard">Remove from onboarding</button><span class="grow"></span><button class="btn btn-primary" data-act="closeMeta">Done</button></div>
+  return `<div class="scrim" data-act="scrim"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="mt" style="max-width:820px">
+    <div class="dhead"><h2 id="mt">${esc(label(p))}</h2><span class="grow"></span><button class="iconbtn" data-act="closeMeta" aria-label="Close">${I.close}</button></div>
+    <div class="dbody">
+      <div class="metag">${m.map(([k, x, wide]) => `<div${wide ? ' class="wide"' : ''}><span class="meta-t">${k}</span><span class="v">${x}</span></div>`).join('')}</div>
+      ${p.writable ? `<div class="row" style="align-items:flex-end"><label class="field" style="flex:1;max-width:320px">Write New Value${p.unit ? ' (' + esc(p.unit) + ')' : ''}<input class="input mono" id="wv" data-model="metaValue" value="${esc(S.metaValue)}"></label><button class="btn" data-act="write" ${S.metaBusy ? 'disabled' : ''}>${S.metaBusy ? '<span class="spin"></span>Writing…' : 'Write Value'}</button></div>` : ''}
+    </div>
+    <div class="dfoot"><button class="btn btn-ghost" style="color:var(--danger)" data-act="unboard">${I.trash} Remove from Onboarding</button><span class="grow"></span><button class="btn btn-primary" data-act="closeMeta">Done</button></div>
+  </div></div>`;
+}
+
+/* ---------- Onboard Configurations ---------- */
+function viewSettings() {
+  const shown = onServer(S.configs);
+  const rows = shown.map((c) => `<tr><td style="font-weight:600">${esc(c.name)}</td><td class="mono" style="font-size:12px;overflow-wrap:anywhere;min-width:180px">${esc(c.endpoint_url)}</td>
+      <td>${c.root ? `<div style="font-weight:500">${esc(assetName(c))}</div><div class="mono meta-t" style="overflow-wrap:anywhere">${esc(c.root.browse_path)}</div>` : '–'}</td>
+      <td>${esc(securityText(c))}</td><td>${esc(authText(c))}</td><td>${statusBadge(c.status, c.status !== 'Online' ? c.status_reason : '')}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="iconbtn" data-act="editCfg" data-id="${esc(c.id)}" aria-label="Edit ${esc(c.name)}" title="Edit" style="display:inline-grid">${I.edit}</button><button class="iconbtn danger" data-act="askDel" data-id="${esc(c.id)}" aria-label="Delete ${esc(c.name)}" title="Delete" style="display:inline-grid">${I.trash}</button></td></tr>`).join('');
+  return `<div class="scrim" data-act="scrim"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="st" style="max-width:1080px">
+    <div class="dhead"><span class="muted" style="display:grid">${I.gear}</span><h2 id="st">Onboard Configurations</h2><span class="grow"></span><button class="iconbtn" data-act="closeSettings" aria-label="Close">${I.close}</button></div>
+    <div class="dbody">
+      <div class="row"><div class="grow"><div style="font-weight:600">Configurations${S.ep ? ` <span class="badge neutral">${shown.length} of ${S.configs.length}</span>` : ''}</div><div class="meta-t">Each configuration is one asset (a device with all its parts) of an OPC UA server, with its endpoint and credentials. The client is connected to one server at a time; the configurations of the others are Offline.</div></div>
+        ${serverFilter()}<button class="btn btn-primary" data-act="add">${I.plus} Add Configuration</button></div>
+      ${S.configs.length ? `<div class="scroll" id="cfgScroll"><table><thead><tr><th>Configuration</th><th>Server Endpoint</th><th>Asset</th><th>Security</th><th>Authentication</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<div class="empty" style="padding:32px"><span class="tile">${I.plug}</span><b>No configurations</b><span>Add one to onboard an asset of the OPC UA server.</span></div>`}
+    </div>
+    <div class="dfoot"><span class="grow"></span><button class="btn" data-act="closeSettings">Close</button></div>
+  </div></div>`;
+}
+
+function viewConfirm() {
+  const x = S.confirm;
+  return `<div class="scrim" data-act="scrim" style="z-index:20"><div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ct" style="max-width:460px">
+    <div class="dhead"><h2 id="ct">${esc(x.title)}</h2></div>
+    <div class="dbody" style="color:var(--ink-300)">${esc(x.text)}</div>
+    <div class="dfoot"><span class="grow"></span><button class="btn" data-act="cancelConfirm">Cancel</button><button class="btn btn-danger" data-act="okConfirm" ${x.busy ? 'disabled' : ''}>${x.busy ? '<span class="spin"></span>' : ''}${esc(x.ok)}</button></div>
   </div></div>`;
 }
 
 /* ---------- render ---------- */
 const app = document.getElementById('app');
 function render() {
-  if (S.screen === 'detail' && !cfg()) { S.screen = 'list'; S.cur = null; S.points = null; S.assets = []; }
+  if (S.loaded && S.screen === 'detail' && !cfg()) { S.screen = 'list'; S.cur = null; S.points = null; S.assets = []; history.replaceState(null, '', '#/'); }
   if (!cfg()) { S.pick = null; S.part = null; S.meta = null; }
   if (S.meta && !point(S.meta)) S.meta = null;
   if (S.part && !asset(S.part)) S.part = null;
+  if (S.menu && !S.configs.some((c) => c.id === S.menu)) S.menu = null;
+  if (S.ep) { const sv = servers(); if (sv.length < 2 || !sv.some((x) => x.key === S.ep)) S.ep = ''; }
+  if (S.confirm && !S.confirm.busy && !S.configs.some((c) => c.id === S.confirm.id)) S.confirm = null;
   const a = document.activeElement, id = a && a.id, pos = a && typeof a.selectionStart === 'number' ? a.selectionStart : null;
-  const scrolls = ['deviceList', 'pickScroll', 'partScrim'].map((x) => [x, document.getElementById(x)?.scrollTop]);
-  app.innerHTML = (S.screen === 'list' ? viewList() : viewDetail()) + (S.form ? viewForm() : '') + (S.pick ? viewPick() : '') + (S.part ? viewPart() : '') + (S.meta ? viewMeta() : '')
-    + (S.toast ? `<div class="toast ${S.toast.bad ? 'bad' : ''}" role="${S.toast.bad ? 'alert' : 'status'}">${esc(S.toast.text)}</div>` : '');
+  const scrolls = ['deviceList', 'pickScroll', 'partScrim', 'cfgScroll'].map((x) => [x, document.getElementById(x)?.scrollTop]);
+  app.innerHTML = (S.screen === 'detail' && cfg() ? viewDetail() : viewList()) + (S.settings && !S.form ? viewSettings() : '') + (S.form ? viewForm() : '')
+    + (S.pick ? viewPick() : '') + (S.part ? viewPart() : '') + (S.meta ? viewMeta() : '') + (S.confirm ? viewConfirm() : '')
+    + (S.toast ? `<div class="toast ${S.toast.bad ? 'bad' : ''}" role="${S.toast.bad ? 'alert' : 'status'}"><span class="tick">${S.toast.bad ? I.alert : I.check}</span>${esc(S.toast.text)}</div>` : '');
   scrolls.forEach(([x, top]) => { const e = document.getElementById(x); if (e && top) e.scrollTop = top; });
   if (id) { const e = document.getElementById(id); if (e) { e.focus(); if (pos !== null) try { e.setSelectionRange(pos, pos); } catch (_) { /* not a text field */ } } }
 }
+
 let toastTimer;
 function toast(text, bad = false) {
   S.toast = { text, bad };
@@ -594,9 +864,10 @@ async function loop() {
 
 /* ---------- step 1: the client's connection ---------- */
 const blankForm = () => ({ id: null, step: 1, client: null, name: '', endpoint: '', mode: 'None', policy: 'Basic256Sha256', auth: 'Anonymous', user: '', pass: '', origUser: '', hasPassword: false,
-  node: null, origNode: null, origPath: '', options: null, fq: '', showOther: false, categoryBusy: false, error: '', progress: '', busy: false });
+  node: null, origNode: null, origPath: '', origEndpoint: '', options: null, fq: '', showOther: false, categoryBusy: false, error: '', progress: '', busy: false });
 const settingsOf = (f) => ({
-  endpoint_url: f.endpoint,
+  endpoint_url: f.endpoint.trim(),
+  configuration_id: f.id,
   security_policy_uri: POLICY_URI + (f.mode === 'None' ? 'None' : f.policy),
   message_security_mode: f.mode,
   user_token_type: f.auth === 'UserName' ? 'UserName' : 'Anonymous',
@@ -624,7 +895,7 @@ async function waitConnected(f, settings) {
     await sleep(1000);
     if (S.form !== f) throw new Error('closed');
     const cl = await api('/api/opcua/client');
-    const matches = cl.security_policy_uri === settings.security_policy_uri && cl.message_security_mode === settings.message_security_mode
+    const matches = sameServer(cl.endpoint_url, settings.endpoint_url) && cl.security_policy_uri === settings.security_policy_uri && cl.message_security_mode === settings.message_security_mode
       && cl.user_token_type === settings.user_token_type && (settings.user_token_type !== 'UserName' || cl.username === settings.username);
     if (cl.connected && matches) { f.client = cl; return; }
     const waited = Date.now() - started;
@@ -639,7 +910,8 @@ async function waitDevices(f) {
   const started = Date.now();
   for (;;) {
     const devices = await api('/api/opcua/devices');
-    if (!devices.discovering) return devices;
+    // After a switch, the client lists the new server's devices only once it has browsed it.
+    if (!devices.discovering && sameServer(devices.endpoint_url, f.endpoint)) return devices;
     if (S.form !== f) throw new Error('closed');
     if (Date.now() - started > 120000) throw new Error('The OPC UA client is still browsing the server; try again in a moment.');
     f.progress = `The OPC UA client is browsing the server… (${Math.round((Date.now() - started) / 1000)} s)`;
@@ -649,9 +921,9 @@ async function waitDevices(f) {
 }
 
 /* ---------- actions ---------- */
-async function openPick() {
+async function openPick(wizard = false) {
   const id = S.cur;
-  S.pick = { q: '', sel: {}, loading: true, vars: [], note: '', loadError: '', error: '', busy: false };
+  S.pick = { wizard, q: '', sel: {}, loading: true, vars: [], note: '', loadError: '', error: '', busy: false };
   render();
   try {
     const r = await api(`/api/opcua/configurations/${enc(id)}/variables`);
@@ -689,26 +961,17 @@ const A = {
     setTimeout(() => document.getElementById('fname')?.focus(), 0);
     readClient(f, true);
   },
-  open: (id) => { S.cur = id; S.screen = 'detail'; S.points = null; S.assets = []; S.part = null; S.dq = ''; render(); window.scrollTo(0, 0); refresh().then(render); },
-  back: () => { S.screen = 'list'; S.cur = null; S.points = null; S.assets = []; S.part = null; render(); },
-  edit: () => {
-    const c = cfg(), policy = policyName(c.security_policy_uri);
+  // An asset's page has its own address, so the browser's Back and a reload keep it.
+  open: (id) => { history.pushState(null, '', assetHash(id)); S.cur = id; S.screen = 'detail'; S.points = null; S.assets = []; S.part = null; S.dq = ''; render(); window.scrollTo(0, 0); refresh().then(render); },
+  back: () => { if (location.hash !== '#/') history.pushState(null, '', '#/'); S.screen = 'list'; S.cur = null; S.points = null; S.assets = []; S.part = null; render(); },
+  edit: (id) => {
+    const c = (id && S.configs.find((x) => x.id === id)) || cfg(), policy = policyName(c.security_policy_uri);
     const f = { ...blankForm(), id: c.id, name: c.name, endpoint: c.endpoint_url, mode: c.message_security_mode || 'None', policy: policy === 'None' ? 'Basic256Sha256' : policy,
       auth: c.user_token_type === 'UserName' ? 'UserName' : 'Anonymous', user: c.username || '', origUser: c.username || '', hasPassword: c.has_password,
-      node: c.root ? c.root.node_id : null, origNode: c.root ? c.root.node_id : null, origPath: c.root ? c.root.browse_path : '' };
+      node: c.root ? c.root.node_id : null, origNode: c.root ? c.root.node_id : null, origPath: c.root ? c.root.browse_path : '', origEndpoint: c.endpoint_url };
     S.form = f;
     render();
     readClient(f, false);
-  },
-  del: async () => {
-    const c = cfg();
-    if (!confirm(`Delete “${c.name}” and stop monitoring its variables?`)) return;
-    try {
-      await api(`/api/opcua/configurations/${enc(c.id)}`, 'DELETE');
-      S.screen = 'list'; S.cur = null; S.points = null; S.assets = []; S.part = null;
-      await refresh();
-      toast('Configuration deleted');
-    } catch (e) { toast('Not deleted: ' + e.message, true); }
   },
   closeForm: () => { S.form = null; render(); },
   toStep1: () => { S.form.step = 1; S.form.error = ''; render(); },
@@ -716,6 +979,7 @@ const A = {
     const f = S.form;
     f.error = '';
     if (!f.name.trim()) f.error = 'Enter a configuration name.';
+    else if (!/^opc\.tcp:\/\/[^/\s]+/i.test(f.endpoint.trim())) f.error = 'Enter the server’s endpoint URL: opc.tcp://host:port/path.';
     else if (f.auth === 'UserName' && !f.user.trim()) f.error = 'Enter the username.';
     else if (f.auth === 'UserName' && !f.pass && !passwordOptional(f)) f.error = 'Enter the password.';
     if (f.error) { render(); return; }
@@ -726,14 +990,21 @@ const A = {
       const settings = settingsOf(f);
       const answer = await api('/api/opcua/client/connect', 'POST', settings);
       if (answer.reconnecting) {
-        f.progress = 'The OPC UA client is reconnecting with these settings…';
+        f.progress = answer.server_changed ? `The OPC UA client is connecting to ${settings.endpoint_url}…` : 'The OPC UA client is reconnecting with these settings…';
         render();
         await waitConnected(f, settings);
       }
       f.progress = 'Finding the devices…';
       render();
+      const before = f.options && f.options.endpoint_url;
       f.options = await waitDevices(f);
+      const here = f.options.endpoint_url;
+      // A node chosen on one server is not a node of another, even where the NodeId is spelled the same.
+      if (before && !sameServer(before, here)) f.node = f.id !== null && sameServer(here, f.origEndpoint) ? f.origNode : null;
+      if (f.id !== null && !sameServer(here, f.origEndpoint) && f.node === f.origNode) f.node = null;
       if (f.id === null && f.node && !f.options.devices.some((x) => x.node_id === f.node)) f.node = null;
+      // Onboarded by another configuration meanwhile: it cannot be chosen.
+      if (f.node && f.options.devices.some((x) => x.node_id === f.node && takenBy(f, x).length)) f.node = null;
       f.step = 2;
       f.progress = '';
     } catch (e) {
@@ -745,6 +1016,8 @@ const A = {
     if (S.form === f) render();
   },
   chooseNode: (id) => { S.form.node = id; render(); },
+  // An asset onboarded already: its page, to onboard more of its variables there.
+  openOnboarded: (id) => { S.form = null; S.settings = false; A.open(id); },
   toggleOther: () => { S.form.showOther = !S.form.showOther; render(); },
   deviceShow: (id) => setCategory(id, 'DEVICE'),
   deviceHide: (id) => setCategory(id, 'SYSTEM'),
@@ -760,9 +1033,12 @@ const A = {
       S.form = null;
       await refresh();
       if (f.id === null) {
+        // Step 3 of Onboard Asset, on the new asset's page.
+        history.pushState(null, '', assetHash(saved.id));
+        S.settings = false;
         S.cur = saved.id; S.screen = 'detail'; S.points = []; S.assets = []; S.part = null; S.dq = '';
         toast('Configuration saved · choose the variables to onboard');
-        openPick();
+        openPick(true);
       } else {
         toast('Configuration saved');
       }
@@ -830,10 +1106,42 @@ const A = {
       toast('Variable removed from onboarding');
     } catch (e) { toast('Not removed: ' + e.message, true); }
   },
+  settings: () => { S.settings = true; S.menu = null; render(); },
+  closeSettings: () => { S.settings = false; render(); },
+  editCfg: (id) => { S.menu = null; A.edit(id); },
+  menu: (id) => { S.menu = S.menu === id ? null : id; render(); },
+  addVars: (id) => { S.menu = null; S.cur = id; openPick(); },
+  askDel: (id) => {
+    const c = S.configs.find((x) => x.id === id);
+    S.menu = null;
+    if (!c) return;
+    const n = c.variables_active, name = assetName(c);
+    S.confirm = S.settings
+      ? { id, title: 'Delete configuration?', ok: 'Delete', text: `“${c.name}” is deleted with its asset ${name}; its ${n} onboarded variable${n === 1 ? '' : 's'} stop being monitored.` }
+      : { id, title: 'Remove asset?', ok: 'Remove', text: `${name} and its ${n} onboarded variable${n === 1 ? '' : 's'} stop being monitored. Its configuration “${c.name}” is deleted with it: one configuration is one asset.` };
+    render();
+  },
+  cancelConfirm: () => { S.confirm = null; render(); },
+  okConfirm: async () => {
+    const x = S.confirm;
+    x.busy = true;
+    render();
+    try {
+      await api(`/api/opcua/configurations/${enc(x.id)}`, 'DELETE');
+      S.confirm = null;
+      if (S.cur === x.id) { S.screen = 'list'; S.cur = null; S.points = null; S.assets = []; S.part = null; history.replaceState(null, '', '#/'); }
+      await refresh();
+      toast(x.ok === 'Remove' ? 'Asset removed' : 'Configuration deleted');
+    } catch (e) {
+      S.confirm = null;
+      toast('Not deleted: ' + e.message, true);
+    }
+  },
   scrim: () => {}
 };
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
+  if (S.menu && (!el || !['menu', 'addVars', 'askDel'].includes(el.dataset.act))) { S.menu = null; render(); if (!el) return; }
   if (!el || el.disabled) return;
   if (el.dataset.act === 'scrim') { if (e.target === el) closeTop(); return; }
   A[el.dataset.act](el.dataset.id);
@@ -851,10 +1159,37 @@ app.addEventListener('input', (e) => {
     render();
   }
 });
-function closeTop() { if (S.meta) A.closeMeta(); else if (S.part) A.closePart(); else if (S.pick) A.closePick(); else if (S.form && !S.form.busy) A.closeForm(); }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTop(); });
+function closeTop() {
+  if (S.menu) { S.menu = null; render(); }
+  else if (S.confirm) { if (!S.confirm.busy) A.cancelConfirm(); }
+  else if (S.meta) A.closeMeta();
+  else if (S.part) A.closePart();
+  else if (S.pick) A.closePick();
+  else if (S.form) { if (!S.form.busy) A.closeForm(); }
+  else if (S.settings) A.closeSettings();
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeTop();
+  // An asset's header opens its page, like a link.
+  const t = e.target;
+  if ((e.key === 'Enter' || e.key === ' ') && t.classList && t.classList.contains('loc-head') && t.dataset.act === 'open') { e.preventDefault(); A.open(t.dataset.id); }
+});
 
-render();
+/* ---------- pages: #/ the assets, #/asset/<configuration id> one asset ---------- */
+function route(first) {
+  const m = /^#\/asset\/(.+)$/.exec(location.hash);
+  S.pick = null; S.part = null; S.meta = null; S.menu = null; S.confirm = null;
+  if (m) {
+    S.cur = decodeURIComponent(m[1]); S.screen = 'detail'; S.points = null; S.assets = []; S.dq = '';
+  } else {
+    S.screen = 'list'; S.cur = null; S.points = null; S.assets = [];
+  }
+  render();
+  if (!first) { window.scrollTo(0, 0); refresh().then(render); }
+}
+window.addEventListener('popstate', () => route(false));
+
+route(true);
 loop();
 </script>
 </body>

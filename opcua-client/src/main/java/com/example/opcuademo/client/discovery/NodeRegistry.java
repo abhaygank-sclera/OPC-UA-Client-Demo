@@ -42,6 +42,14 @@ public class NodeRegistry {
     snapshot = new Snapshot(Collections.unmodifiableMap(next), Collections.unmodifiableMap(byClass), Instant.now());
   }
 
+  /**
+   * Forgets every node, as if no discovery had run: {@link #updatedAt()} is null again until the next
+   * run. For a switch to another server, whose nodes are not known yet.
+   */
+  public void clear() {
+    snapshot = new Snapshot(Map.of(), Map.of(), null);
+  }
+
   public List<NodeSummary> all() {
     return List.copyOf(snapshot.nodes().values());
   }

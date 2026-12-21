@@ -23,9 +23,9 @@ Changes from `opcua-edge-schema-full-reference.html`:
 
 Kept simple:
 - HTTP both ways instead of RabbitMQ.
-- A configuration uses the server the OPC UA client is connected to. The client holds one
-  connection, so the configurations on that server are served at once, over one session; a
-  configuration on another server is Offline until the client is back there.
+- A configuration names its server (its endpoint URL). The OPC UA client holds one connection:
+  the configurations on its server are served at once, over one session; those on another server
+  are Offline until the client is back there. Onboarding an asset of another server moves the client.
 - Saving a configuration stores its device's parts and their variables as a catalogue, inactive.
   Onboarding a variable makes it active: only active variables are monitored and send readings.
 - Passwords are stored as typed. The real VDMS encrypts them with `MqttSecretConverter`.
@@ -49,53 +49,64 @@ On Windows, stop the running jar before building again, including a build of the
 repository: it locks the file. The Docker image build does not compile this module; it only
 reads its `pom.xml`.
 
-One page:
+One page, http://127.0.0.1:9090, laid out like the VDMS design (`opcua-onboarding.html`): navigation on
+the left, the breadcrumb and the OPC UA client's state on top. In VDMS one configuration is one asset:
+a device of an OPC UA server, with all its parts, the server's endpoint and the credentials.
 
-- **Configurations**, http://127.0.0.1:9090 (the home page).
-  - **List:** one card per configuration with its status (Online, Connecting or Offline, with the
-    reason), how many of its device's variables are onboarded, the device and its number of parts,
-    the credentials and the server.
-  - **Add configuration**, step 1 *Server & credentials*: the endpoint is the OPC UA client's, read
-    from the client and not editable; security and sign-in are filled in from the client's session.
-    **Connect & find devices** reconnects the client only when the security or the user differ (a
-    blank password keeps the client's sign-in), waits until it is connected and has browsed the
-    server.
-  - Step 2 *Device*: every device the client found that is not part of another one, with its type,
-    number of parts and variables and the first names of its parts (`Boiler #1`: 8 parts, `CCX001`,
-    `LIX001`, …). Folders of values that belong to no device are listed on their own, so every
-    variable can be onboarded. "Configured" marks one another configuration uses. The list has three
-    groups, from the client's `category` of each device:
-    - **Devices** and **Unclassified** (the server does not say) are open.
-    - **Other** (test data, memory, server internals, nameplates) is closed. It still shows the
-      chosen entry and those in use, a search looks into it, and its entries can be chosen too.
-    - **Show as device** and **Hide** overrule the client for that entry of that server, whichever
-      configurations exist, until **Reset**. They only move it in this list: what is onboarded stays.
-
-    **Save configuration** stores the configuration, one asset per part and their variables
-    (inactive) and pushes the configuration to the client, then opens the picker.
-  - **Device:** the opened configuration names its device, with its type, the larger device it is
-    part of and the nameplate, as far as the server provides them. Each part's details are stored with
-    it and refreshed by **Onboard variables**; parts stored without them get them from the health
-    check. Test data and memory have no device.
-  - **Onboard variables:** the device's variables grouped by part, with their current values read
-    from the server, unit, EU range, data type and access. Properties that only describe the device
-    (Manufacturer, SerialNumber, …) are marked "Nameplate" and listed last in their part. The chosen
-    ones become active and the client monitors them. Parts the server added since are stored; parts it
-    removed, and their onboarded variables, are kept.
-  - **Dials:** one per onboarded variable, labelled with its part (`LIX001`) and below that the
-    variable (`Output`), with the value VDMS stored from the client's readings, refreshed every 2 s.
-    The ring is red (with "Out of range" or the status written in the dial) outside the EU range or
-    for a Bad status, green for a Boolean, amber for a writable number, blue for a read-only one. A
-    state the server has a label for shows it, with the raw value below: "Running" for `true`.
+- **Assets** (the main page): one card per configuration: Asset Name, Browse Path, Configuration and
+  server, how many of its variables are onboarded, and its status (Online, Connecting or Offline; hover
+  for the reason). A search filters them; when the configurations use more than one server, a
+  filter by server URL is next to it. The **⋮** menu has **Add Variables** and **Remove Asset**
+  (which deletes the configuration, after a confirmation). **Click an asset** to open its own page.
+- **An asset's page** (`#/asset/<configuration id>`, so Back and a reload keep it): the configuration
+  (status, variables, credentials, server, the device's path and parts), the device's details as far as
+  the server provides them (type, the larger device it is part of, nameplate), **Onboard Variables**,
+  **Edit Configuration** and **Delete**.
+  - **Dials:** one per onboarded variable, labelled with its part (`LIX001`) and below that the variable
+    (`Output`), with the value VDMS stored from the client's readings, refreshed every 2 s. The ring is
+    red outside the EU range or for a Bad status (the dot turns red, the range or status is written in
+    the dial), green for a Boolean, amber for a writable number, blue for a read-only one. A state the
+    server has a label for shows it, with the raw value below: "Running" for `true`.
   - **Click a dial** for its part: the part's details in columns (Type, Part of, Manufacturer, Model,
     Serial number, Asset id, Hardware, Software; only what the server gives) and one tile per onboarded
     variable of that part only, its name and unit as a small header and the live value below,
-    refreshed every 2 s. Click a tile for its metadata, **Write new value** (writable variables) and
-    **Remove from onboarding**.
-  - **Edit configuration** (choosing another device replaces the old device's rows) and
-    **Delete** (the client stops serving it, then the rows are deleted).
-  - A configuration made from a folder, before devices were listed, still works: the folder is its
-    only part. Choosing a device in **Edit configuration** replaces it.
+    refreshed every 2 s. Click a tile for its metadata (the path last), **Write Value** (writable
+    variables) and **Remove from Onboarding**.
+- **Onboard Asset**, three steps:
+  1. *Configuration*: a name and the server's endpoint URL (`opc.tcp://host:port/path`). The
+     endpoint, security and sign-in start as the OPC UA client's. **Connect & find assets** connects
+     the client only when the server, the security or the user differ (a blank password keeps the
+     client's sign-in on the same server), waits until it is connected and has browsed the server.
+     Another server moves the client: the page says first how many configurations of its current
+     server go Offline (their onboarded variables are kept).
+  2. *Asset*: every device the client found that is not part of another one, with its type, number of
+     parts and variables and the first names of its parts (`Boiler #1`: 8 parts, `CCX001`, `LIX001`,
+     …). Folders of values that belong to no device are listed on their own, so every variable can be
+     onboarded. An asset belongs to one configuration: one already onboarded on this server is marked
+     "Onboarded" with its configuration, cannot be chosen, and **Open** goes to its page (to onboard
+     more of its variables there). Three groups, from the client's `category`:
+     - **Devices** and **Unclassified** (the server does not say) are open.
+     - **Other** (test data, memory, server internals, nameplates) is closed. It still shows the
+       chosen entry and those in use, a search looks into it, and its entries can be chosen too.
+     - **Show as device** and **Hide** overrule the client for that entry of that server, whichever
+       configurations exist, until **Reset**. They only move it in this list: what is onboarded stays.
+
+     **Save & Next** stores the configuration, one asset per part and their variables (inactive),
+     pushes the configuration to the client and opens the asset's page.
+  3. *Variables*: the asset's variables grouped by part, with their current values read from the
+     server, unit, EU range, data type and access. Properties that only describe the device
+     (Manufacturer, SerialNumber, …) are marked "Nameplate" and listed last in their part. The chosen
+     ones become active and the client monitors them. Parts the server added since are stored; parts it
+     removed, and their onboarded variables, are kept. **Onboard Variables** on an asset's page, and
+     **Add Variables** in its menu, open this step alone.
+- **Onboard Configurations**: a table of the configurations (name, server endpoint, asset, security,
+  authentication, status), with the same filter by server URL, **Edit** (steps 1 and 2; choosing
+  another asset, or another server, replaces the old asset's rows; a blank password keeps the stored
+  one on the same server) and
+  **Delete** (the client stops serving it, then the rows are deleted); **Add Configuration** starts
+  Onboard Asset.
+- A configuration made from a folder, before devices were listed, still works: the folder is its only
+  part. Choosing an asset in **Edit** replaces it.
 
 The history endpoints return the last 300 numeric readings of each point. They are kept in
 memory, so they start empty when the mock VDMS starts: MySQL stores only the latest value, as in
@@ -140,12 +151,12 @@ per batch. If a point appears several times in one batch, only its last reading 
 | Method | Path | |
 |---|---|---|
 | GET | `/api/opcua/client` | the client's connection for step 1: `reachable`, `state`, `connected`, `endpoint_url` (the configured one), `security_policy_uri`, `security_policy`, `message_security_mode`, `user_token_type`, `username`, `error`. Never a password |
-| POST | `/api/opcua/client/connect` | step 1: `{endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password}`. 400 if the endpoint is not the client's server, or a password is needed (another user). Answers `{reconnecting, message}` |
+| POST | `/api/opcua/client/connect` | step 1: `{endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password, configuration_id}`. The client connects to that server when the server, security or user differ (`configuration_id`, from Edit: a blank password is the stored one, on that configuration's server). 400 if the endpoint is not `opc.tcp://…` or a password is needed. Answers `{reconnecting, server_changed, message}` |
 | GET | `/api/opcua/devices` | step 2: `{endpoint_url, discovering, devices[]}`, each with `node_id`, `path`, `display_name`, `type_definition`, `device` (false for a folder of values outside devices), `detected_by`, `parts`, `variables`, `names` (up to 4: its parts, or its variables), `category` (`DEVICE`, `SYSTEM`, `METADATA`, `UNKNOWN`; the user's when `overridden`), `auto_category` (the client's), `rule`, `reason`, `evidence`, `configured_by` (`[{id, name}]`) |
 | PUT | `/api/opcua/devices/category` | `{endpoint_url, node_id, category}`: `DEVICE` (Show as device), `SYSTEM` (Hide) or `null` (Reset). 400 for anything else. Answers 204 |
 | GET | `/api/opcua/configurations` | `configurations` (each with `status`, `status_reason`, `other_server`, `root` (the device's asset: `node_id`, `browse_path`, `name`, `parts`, and its `device`: `name`, `type`, `path`, `part_of`, `manufacturer`, `model`, `serial_number`, `hardware_revision`, `software_revision`, `asset_id`; null without one), `variables_total`, `variables_active`, `has_password`; never the password), `current` (the first Online one) and `client` (the last health check: `endpoint_url`, `state`, `connected`, `reachable`, `served`) |
-| POST | `/api/opcua/configurations` | `{name, endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password, node_id}` (`folder_node_id` is still accepted for `node_id`): save the configuration, one asset per part of the device (active, each with its `parent_asset_id`) and their variables (inactive), then push |
-| PUT | `/api/opcua/configurations/{id}` | the same body: a blank password keeps the stored one; another device replaces the old device's rows |
+| POST | `/api/opcua/configurations` | `{name, endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password, node_id}` (`folder_node_id` is still accepted for `node_id`): save the configuration, one asset per part of the device (active, each with its `parent_asset_id`) and their variables (inactive), then push. 409 if the device, or one of its parts, is already an asset of another configuration of that server |
+| PUT | `/api/opcua/configurations/{id}` | the same body: a blank password keeps the stored one; another device replaces the old device's rows (409 as for POST); another server needs another device |
 | POST | `/api/opcua/configurations/{id}/push` | push the configuration and its onboarded variables again |
 | DELETE | `/api/opcua/configurations/{id}` | tell the client to stop serving it, then delete its rows |
 | GET | `/api/opcua/configurations/{id}/variables` | the picker: the device's variables, the device's own first and then by part, each with `asset_id`, `part`, `part_path`, `is_active`, `access`, `writable`, `eu_low`, `eu_high`, `state_labels`, `definition`, `nameplate`, and the current value read through the client (`live: true`); parts and variables the server added since are stored (inactive). Without the client: the stored values, with `error` saying why |

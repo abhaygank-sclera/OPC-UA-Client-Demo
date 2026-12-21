@@ -17,6 +17,7 @@ import io.sclera.mockvdms.service.OpcuaClientGateway.ClientConnect;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -77,10 +78,15 @@ public class OpcuaService {
     }
   }
 
-  /** Body of {@code POST /api/opcua/client/connect}: step 1's server and credentials. */
+  /**
+   * Body of {@code POST /api/opcua/client/connect}: step 1's server and credentials.
+   *
+   * @param configuration_id set by Edit: a blank password then means the configuration's stored one,
+   *     for its own server and user
+   */
   public record ClientSettings(
       String endpoint_url, String security_policy_uri, String message_security_mode, String user_token_type,
-      String username, String password) {}
+      String username, String password, String configuration_id) {}
 
   /** What a push or a change did, for the page. */
   public record Result(String configuration_id, String message, JsonNode client) {}
@@ -315,22 +321,23 @@ public class OpcuaService {
   }
 
   /**
-   * Step 1, "Connect & find devices": when the settings differ from the client's session (other
-   * security, or another user), the client reconnects with them, as its own Connect dialog does. The
-   * server is always the client's: a configuration uses the server the client is on.
+   * Step 1, "Connect & find assets": when the server or the settings differ from the client's session
+   * (another server, other security, or another user), the client connects with them, as its own
+   * Connect dialog does. The client has one connection: on another server, the configurations of the
+   * old one are Offline until it is back there.
    *
-   * @return whether the client was asked to reconnect
+   * @return whether the client was asked to reconnect, and whether to another server
    */
   public Map<String, Object> connectClient(ClientSettings s) {
     ClientConnection now = clientConnection();
     if (!now.reachable()) {
       throw new IllegalStateException("The OPC UA client does not answer: " + now.error());
     }
-    String endpoint = required(s.endpoint_url(), "endpoint_url").trim();
-    if (!sameServer(endpoint, now.endpoint_url())) {
-      throw new IllegalArgumentException("A configuration uses the server the OPC UA client is on ("
-          + now.endpoint_url() + "). To use " + endpoint + ", connect the client to it first.");
+    String endpoint = required(blankToNull(s.endpoint_url()), "endpoint_url").trim();
+    if (!endpoint.regionMatches(true, 0, "opc.tcp://", 0, "opc.tcp://".length())) {
+      throw new IllegalArgumentException("Enter an endpoint URL of the form opc.tcp://host:port/path");
     }
+    boolean otherServer = !sameServer(endpoint, now.endpoint_url());
     String policy = orDefault(s.security_policy_uri(), POLICY_URI + "None");
     String mode = orDefault(s.message_security_mode(), "None");
     String token = orDefault(s.user_token_type(), "Anonymous");
@@ -339,25 +346,44 @@ public class OpcuaService {
     if (userName && username == null) {
       throw new IllegalArgumentException("Enter the user name");
     }
-    boolean same = policy.equals(now.security_policy_uri()) && mode.equalsIgnoreCase(now.message_security_mode())
-        && token.equalsIgnoreCase(now.user_token_type()) && Objects.equals(username, now.username());
+    boolean same = !otherServer && policy.equals(now.security_policy_uri())
+        && mode.equalsIgnoreCase(now.message_security_mode()) && token.equalsIgnoreCase(now.user_token_type())
+        && Objects.equals(username, now.username());
     Map<String, Object> answer = new LinkedHashMap<>();
     if (same && blankToNull(s.password()) == null) {
       answer.put("reconnecting", false);
+      answer.put("server_changed", false);
       answer.put("message", "The client is already connected with these settings");
       return answer;
     }
-    if (userName && blankToNull(s.password()) == null) {
-      throw new IllegalArgumentException("Enter the password: the client is signed in as "
-          + (now.username() == null ? "anonymous" : now.username()) + ", not " + username);
+    String password = userName ? blankToNull(s.password()) : null;
+    if (userName && password == null) {
+      password = storedPassword(s.configuration_id(), endpoint, username);
     }
-    client.reconnect(new ClientConnect(endpoint, policy, mode, userName ? "username" : "anonymous", username,
-        userName ? s.password() : null));
-    log.info("Asked the client to reconnect to {} ({} / {}, {})", endpoint, policy.substring(policy.indexOf('#') + 1),
-        mode, userName ? "user " + username : "anonymous");
+    if (userName && password == null) {
+      throw new IllegalArgumentException(otherServer
+          ? "Enter the password for " + username + " on " + endpoint
+          : "Enter the password: the client is signed in as "
+              + (now.username() == null ? "anonymous" : now.username()) + ", not " + username);
+    }
+    client.reconnect(new ClientConnect(endpoint, policy, mode, userName ? "username" : "anonymous", username, password));
+    log.info("Asked the client to {} {} ({} / {}, {})", otherServer ? "switch from " + now.endpoint_url() + " to" : "reconnect to",
+        endpoint, policy.substring(policy.indexOf('#') + 1), mode, userName ? "user " + username : "anonymous");
     answer.put("reconnecting", true);
-    answer.put("message", "The client is reconnecting with these settings");
+    answer.put("server_changed", otherServer);
+    answer.put("message", otherServer ? "The client is connecting to " + endpoint : "The client is reconnecting with these settings");
     return answer;
+  }
+
+  /** The password stored with a configuration, if it is for this server and user. */
+  private String storedPassword(String configurationId, String endpoint, String username) {
+    if (configurationId == null) {
+      return null;
+    }
+    return configurations.findById(configurationId)
+        .filter(c -> sameServer(c.getEndpoint_url(), endpoint) && Objects.equals(c.getUsername(), username))
+        .map(OpcuaConfiguration::getPassword)
+        .orElse(null);
   }
 
   /**
@@ -367,13 +393,16 @@ public class OpcuaService {
   @Transactional(readOnly = true)
   public DeviceOptions devices() {
     JsonNode answer = client.devices();
-    Map<String, List<Used>> usedBy = new HashMap<>();
-    jdbc.query("SELECT a.node_id, c.id, c.name FROM opcua_asset a JOIN opcua_configuration c ON c.id = a.opcua_configuration_id "
-            + "WHERE a.parent_asset_id IS NULL",
-        rs -> {
-          usedBy.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(new Used(rs.getString(2), rs.getString(3)));
-        });
     String endpoint = text(answer, "endpointUrl");
+    // The configurations of this server only: the same NodeId on another server is another node.
+    Map<String, List<Used>> usedBy = new HashMap<>();
+    jdbc.query("SELECT a.node_id, c.id, c.name, c.endpoint_url FROM opcua_asset a "
+            + "JOIN opcua_configuration c ON c.id = a.opcua_configuration_id WHERE a.parent_asset_id IS NULL",
+        rs -> {
+          if (sameServer(rs.getString(4), endpoint)) {
+            usedBy.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(new Used(rs.getString(2), rs.getString(3)));
+          }
+        });
     Map<String, String> chosen = overrides.findAll().stream()
         .collect(Collectors.toMap(OpcuaFolderOverride::getId, OpcuaFolderOverride::getCategory));
     List<DeviceOption> devices = new ArrayList<>();
@@ -422,6 +451,60 @@ public class OpcuaService {
     return NodeKeys.of(vdmsId + "\n" + serverKey(endpointUrl) + "\n" + nodeId);
   }
 
+  /** The asset is onboarded already, by another configuration of the same server. */
+  public static class AlreadyOnboardedException extends RuntimeException {
+    AlreadyOnboardedException(String message) {
+      super(message);
+    }
+  }
+
+  /**
+   * An asset belongs to one configuration per server: refuses a device when it, or any of its parts, is
+   * an asset of another configuration of that server (the same device, a part of one, or one holding a
+   * configuration's folder).
+   *
+   * @param except the configuration being edited, or null
+   */
+  private void requireNotOnboarded(String endpoint, JsonNode device, String except) {
+    Map<String, String> pathByKey = new LinkedHashMap<>();
+    for (JsonNode part : device.path("parts")) {
+      String nodeId = text(part.path("asset"), "nodeId");
+      if (nodeId != null) {
+        pathByKey.put(NodeKeys.of(nodeId), orDefault(text(part.path("asset"), "browsePath"), nodeId));
+      }
+    }
+    if (pathByKey.isEmpty()) {
+      return;
+    }
+    String marks = String.join(",", Collections.nCopies(pathByKey.size(), "?"));
+    String deviceKey = pathByKey.keySet().iterator().next(); // the first part is the device itself
+    Map<String, List<String>> byConfiguration = new LinkedHashMap<>(); // configuration name -> its assets in common
+    List<String> sameDevice = new ArrayList<>();
+    jdbc.query("SELECT a.node_key, c.id, c.name, c.endpoint_url FROM opcua_asset a "
+            + "JOIN opcua_configuration c ON c.id = a.opcua_configuration_id WHERE a.node_key IN (" + marks + ")",
+        rs -> {
+          if (!rs.getString(2).equals(except) && sameServer(rs.getString(4), endpoint)) {
+            byConfiguration.computeIfAbsent(rs.getString(3), k -> new ArrayList<>()).add(pathByKey.get(rs.getString(1)));
+            if (rs.getString(1).equals(deviceKey)) {
+              sameDevice.add(rs.getString(3));
+            }
+          }
+        },
+        pathByKey.keySet().toArray());
+    if (byConfiguration.isEmpty()) {
+      return;
+    }
+    String asset = pathByKey.get(deviceKey);
+    if (!sameDevice.isEmpty()) {
+      throw new AlreadyOnboardedException(asset + " is already onboarded, as configuration “" + sameDevice.get(0)
+          + "”. Open it to onboard more of its variables.");
+    }
+    throw new AlreadyOnboardedException(asset + " overlaps assets already onboarded: " + byConfiguration.entrySet().stream()
+        .map(e -> e.getValue().get(0) + (e.getValue().size() > 1 ? " and " + (e.getValue().size() - 1) + " more" : "")
+            + " in “" + e.getKey() + "”")
+        .collect(Collectors.joining("; ")) + ". An asset belongs to one configuration.");
+  }
+
   // endregion
 
   // region configurations
@@ -436,6 +519,7 @@ public class OpcuaService {
     String name = required(r.name(), "name").trim();
     String nodeId = required(r.chosen(), "node_id");
     JsonNode device = deviceOnClientServer(r.endpoint_url(), nodeId);
+    requireNotOnboarded(orDefault(text(device, "endpointUrl"), r.endpoint_url()), device, null);
     OpcuaConfiguration c = new OpcuaConfiguration();
     c.setId(UUID.randomUUID().toString());
     c.setVdms(vdmsRepository.getReferenceById(vdmsId));
@@ -453,8 +537,9 @@ public class OpcuaService {
   }
 
   /**
-   * Edit: name, credentials and device. A new device replaces the old one's rows, so the variables
-   * onboarded from the old device are gone. A blank password keeps the stored one.
+   * Edit: name, server, credentials and device. A new device (or a device of another server) replaces
+   * the old one's rows, so the variables onboarded from the old device are gone. A blank password keeps
+   * the stored one, on the same server.
    */
   @Transactional
   public ConfigurationView update(String id, ConfigurationRequest r) {
@@ -462,11 +547,19 @@ public class OpcuaService {
     c.setName(required(r.name(), "name").trim());
     RootView current = rootOf(c);
     String nodeId = blankToNull(r.chosen());
-    boolean newDevice = nodeId != null && (current == null || !nodeId.equals(current.node_id()));
+    // Another server: its nodes are other nodes, even where a NodeId is spelled the same.
+    boolean otherServer = blankToNull(r.endpoint_url()) != null && !sameServer(r.endpoint_url(), c.getEndpoint_url());
+    if (otherServer && nodeId == null) {
+      throw new IllegalArgumentException("Choose an asset of " + r.endpoint_url().trim());
+    }
+    boolean newDevice = nodeId != null && (otherServer || current == null || !nodeId.equals(current.node_id()));
     JsonNode device = newDevice ? deviceOnClientServer(r.endpoint_url(), nodeId) : null;
+    if (device != null) {
+      requireNotOnboarded(orDefault(text(device, "endpointUrl"), r.endpoint_url()), device, c.getId());
+    }
     String keptPassword = c.getPassword();
     apply(c, r, device);
-    if (blankToNull(r.password()) == null && "UserName".equalsIgnoreCase(c.getUser_token_type())
+    if (!otherServer && blankToNull(r.password()) == null && "UserName".equalsIgnoreCase(c.getUser_token_type())
         && Objects.equals(c.getUsername(), blankToNull(r.username()))) {
       c.setPassword(keptPassword);
     }

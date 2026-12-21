@@ -272,7 +272,7 @@ public class SensorDiscoveryService {
       lastFailure = null;
       lastSummary = null;
       sensorSource = "none";
-      nodes.replaceAll(List.of());
+      nodes.clear(); // discoveredAt is null until the new server is discovered
       Optional<DiscoveryCacheStore.CacheFile> cached = cache.load(url);
       if (cached.isPresent()) {
         loadCache(url);

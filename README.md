@@ -126,16 +126,18 @@ client discovers everything but monitors only the variables someone asked for: t
 VDMS, and a device open on the Devices page. The mock VDMS ([mock-vdms/README.md](mock-vdms/README.md),
 http://127.0.0.1:9090) is the page for it:
 
-* **A configuration is one device** of the server the client is connected to, with all its parts:
-  `Boiler #1` with `CCX001`, `FCX001`, `DrumX001/LIX001`, `PipeX001/FTX001`, … (the devices of
-  section 4: the outermost one, and every device below it as a part). Each part is an
+* **A configuration is one asset**: a device of an OPC UA server (its endpoint URL), with all its
+  parts: `Boiler #1` with `CCX001`, `FCX001`, `DrumX001/LIX001`, `PipeX001/FTX001`, … (the devices
+  of section 4: the outermost one, and every device below it as a part). Each part is an
   `opcua_asset` with its own variables. Folders of values that belong to no device are listed on
-  their own. The form's server is read from the client; "Connect & find devices" reconnects the
-  client only when the security or the user differ.
-* **The device list is sorted:** devices first, then those the server says nothing about. Test data,
+  their own. The main page lists the assets (filtered by server URL when there are several); a click
+  opens the asset's own page. "Onboard Asset" starts from the client's server; "Connect & find
+  assets" connects the client only when the server, the security or the user differ. The client has
+  one connection: configurations of the other servers are Offline until it is back there.
+* **The asset list is sorted:** devices first, then those the server says nothing about. Test data,
   memory buffers and nameplates are in a closed group, with the reason; "Show as device" and "Hide"
   overrule that for good.
-* **Onboard variables:** the device's variables, grouped by part, with current value, unit, EU
+* **Onboard variables:** the asset's variables, grouped by part, with current value, unit, EU
   range, data type and access. The chosen ones become active `opcua_asset_attributes`; VDMS pushes
   them, and the client adds just those MonitoredItems to its one subscription and sends their
   readings to VDMS.

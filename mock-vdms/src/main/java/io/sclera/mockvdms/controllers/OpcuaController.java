@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.sclera.mockvdms.service.OpcuaDataIngest;
 import io.sclera.mockvdms.service.OpcuaDataIngest.Ingested;
 import io.sclera.mockvdms.service.OpcuaService;
+import io.sclera.mockvdms.service.OpcuaService.AlreadyOnboardedException;
 import io.sclera.mockvdms.service.OpcuaService.ClientConnection;
 import io.sclera.mockvdms.service.OpcuaService.ClientSettings;
 import io.sclera.mockvdms.service.OpcuaService.ConfigurationRequest;
@@ -71,7 +72,7 @@ public class OpcuaController {
     return service.clientConnection();
   }
 
-  /** Step 1, "Connect & find devices": the client reconnects only when the security or the user differ. */
+  /** Step 1, "Connect & find assets": the client connects only when the server, the security or the user differ. */
   @PostMapping("/client/connect")
   public Map<String, Object> connectClient(@RequestBody ClientSettings settings) {
     return service.connectClient(settings);
@@ -294,6 +295,12 @@ public class OpcuaController {
   @ExceptionHandler(IllegalArgumentException.class)
   ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException e) {
     return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+  }
+
+  /** An asset that another configuration of the server already onboards. */
+  @ExceptionHandler(AlreadyOnboardedException.class)
+  ResponseEntity<Map<String, String>> conflict(AlreadyOnboardedException e) {
+    return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", e.getMessage()));
   }
 
   @ExceptionHandler(NoSuchElementException.class)
