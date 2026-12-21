@@ -27,7 +27,7 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * VDMS's flow end to end against the demo server, with the default {@code monitor: claimed}: the
- * AHU1 folder is listed and read, a configuration is served with two active points, only their
+ * AHU1 device is listed and read, a configuration is served with two active points, only their
  * readings are forwarded, the writable Setpoint is written, and ending the configuration keeps the
  * connection.
  */
@@ -91,13 +91,17 @@ class VdmsIT {
   }
 
   @Test
-  void aFolderIsOnboardedMonitoredAndWritten() throws Exception {
+  void aDeviceIsOnboardedMonitoredAndWritten() throws Exception {
     await("connected").atMost(Duration.ofSeconds(60)).until(() -> connection.getState() == ConnectionState.CONNECTED);
-    await("discovered").atMost(Duration.ofSeconds(60)).until(() -> !get("/api/vdms/folders").get("discoveredAt").isNull());
+    await("discovered").atMost(Duration.ofSeconds(60)).until(() -> !get("/api/vdms/devices").get("discoveredAt").isNull());
 
-    // AHU1 is a folder: its four variables are directly under it; EURange below SupplyTemp is not one.
-    JsonNode ahu1 = StreamSupport.stream(get("/api/vdms/folders").get("folders").spliterator(), false)
+    // AHU1 is a device of its own (the nearest Object above its variables) with four variables; EURange
+    // below SupplyTemp is not one.
+    JsonNode ahu1 = StreamSupport.stream(get("/api/vdms/devices").get("devices").spliterator(), false)
         .filter(f -> AHU1.equals(f.get("nodeId").asText())).findFirst().orElseThrow();
+    assertThat(ahu1.get("device").asBoolean()).isTrue();
+    assertThat(ahu1.get("detectedBy").asText()).isEqualTo("STRUCTURE");
+    assertThat(ahu1.get("parts").asInt()).isEqualTo(1);
     assertThat(ahu1.get("variables").asInt()).isEqualTo(4);
     assertThat(ahu1.get("path").asText()).endsWith("/AHU1");
     // A plain Object without a marker: nothing says it is a device, so it stays visible as UNKNOWN.
@@ -105,13 +109,17 @@ class VdmsIT {
     assertThat(ahu1.get("rule").asText()).isEqualTo("NONE");
     assertThat(ahu1.get("reason").asText()).isNotBlank();
 
-    JsonNode folder = get("/api/vdms/folder?nodeId=" + AHU1);
+    JsonNode device = get("/api/vdms/device?nodeId=" + AHU1);
+    assertThat(device.get("parts")).hasSize(1);
+    JsonNode part = device.get("parts").get(0);
+    assertThat(part.get("parentNodeId").isNull()).isTrue();
+    assertThat(part.get("asset").get("kind").asText()).isEqualTo("device");
     Map<String, JsonNode> points = new HashMap<>();
-    folder.get("folder").get("points").forEach(p -> points.put(p.get("nodeId").asText(), p));
+    part.get("asset").get("points").forEach(p -> points.put(p.get("nodeId").asText(), p));
     assertThat(points).containsOnlyKeys(SUPPLY, RETURN, SETPOINT, AHU1 + "/FanStatus");
     assertThat(points.get(SETPOINT).get("nodeInfo").get("accessLevel").asInt() & 2).as("CurrentWrite").isEqualTo(2);
     assertThat(points.get(SUPPLY).get("nodeInfo").get("accessLevel").asInt() & 2).isZero();
-    assertThat(folder.get("values").get(SUPPLY).get("value").isNumber()).isTrue();
+    assertThat(device.get("values").get(SUPPLY).get("value").isNumber()).isTrue();
     JsonNode states = points.get(AHU1 + "/FanStatus").get("nodeInfo").get("stateLabels");
     assertThat(states.get("true").asText()).isEqualTo("Running");
     assertThat(states.get("false").asText()).isEqualTo("Stopped");

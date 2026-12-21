@@ -1,8 +1,8 @@
 package com.example.opcuademo.client.api;
 
-import com.example.opcuademo.client.vdms.VdmsFolders;
-import com.example.opcuademo.client.vdms.VdmsFolders.Folder;
-import com.example.opcuademo.client.vdms.VdmsFolders.Folders;
+import com.example.opcuademo.client.vdms.VdmsDevices;
+import com.example.opcuademo.client.vdms.VdmsDevices.DeviceAssets;
+import com.example.opcuademo.client.vdms.VdmsDevices.Devices;
 import com.example.opcuademo.client.vdms.VdmsLink;
 import com.example.opcuademo.client.vdms.VdmsLink.ConnectRequest;
 import com.example.opcuademo.client.vdms.VdmsLink.PointsRequest;
@@ -28,26 +28,26 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The control plane for VDMS. A VDMS configuration is one folder of the server: VDMS lists the
- * folders with values here, reads the chosen folder's variables, pushes each configuration and its
+ * The control plane for VDMS. A VDMS configuration is one device of the server with all its parts: VDMS
+ * lists the devices here, reads the chosen device's parts and variables, pushes each configuration and its
  * onboarded (active) points, writes values, and asks for health. The readings of the active points
  * go back to each configuration's {@code dataUrl} as JSON batches (one handler per configuration,
  * named {@code vdms:<configurationId>}).
  */
 @RestController
 @RequestMapping("/api/vdms")
-@Tag(name = "VDMS", description = "Serve VDMS configurations: folders, active points, writes, health")
+@Tag(name = "VDMS", description = "Serve VDMS configurations: devices, active points, writes, health")
 public class VdmsController {
 
   private final VdmsLink link;
   private final VdmsOnboarding onboarding;
-  private final VdmsFolders folders;
+  private final VdmsDevices devices;
   private final VdmsWriter writer;
 
-  public VdmsController(VdmsLink link, VdmsOnboarding onboarding, VdmsFolders folders, VdmsWriter writer) {
+  public VdmsController(VdmsLink link, VdmsOnboarding onboarding, VdmsDevices devices, VdmsWriter writer) {
     this.link = link;
     this.onboarding = onboarding;
-    this.folders = folders;
+    this.devices = devices;
     this.writer = writer;
   }
 
@@ -80,21 +80,23 @@ public class VdmsController {
     return link.disconnect(configurationId);
   }
 
-  @GetMapping("/folders")
-  @Operation(summary = "The folders with values: every Object with Variables directly under it, by browse path",
-      description = "Properties count; variables below a variable (EngineeringUnits, EURange) do not. Empty until "
+  @GetMapping("/devices")
+  @Operation(summary = "The devices with their parts, outermost first, and the folders whose variables belong to "
+      + "no device, by browse path",
+      description = "Each with a category (DEVICE, UNKNOWN, SYSTEM, METADATA) that only sorts the list. Empty until "
           + "the first discovery run ends (discoveredAt is null).")
-  public Folders folders() {
-    return folders.folders();
+  public Devices devices() {
+    return devices.devices();
   }
 
-  @GetMapping("/folder")
-  @Operation(summary = "One folder as an opcua_asset with its variables as points (node_info included), and "
-      + "their current values",
-      description = "404 for a node discovery did not find, 400 for one that is not an Object or holds no "
-          + "variables, 503 when not connected.")
-  public Folder folder(@Parameter(description = "NodeId of the folder") @RequestParam String nodeId) {
-    return folders.folder(nodeId);
+  @GetMapping("/device")
+  @Operation(summary = "One device with its parts, each an opcua_asset with its own variables as points "
+      + "(node_info included), and their current values",
+      description = "The device comes first; parentNodeId links each part to the part it is in. An Object that is "
+          + "no device is one part with the Variables directly under it. 404 for a node discovery did not find, "
+          + "400 for one that is not an Object or holds no variables, 503 when not connected.")
+  public DeviceAssets device(@Parameter(description = "NodeId of the device or folder") @RequestParam String nodeId) {
+    return devices.device(nodeId);
   }
 
   @GetMapping("/assets")

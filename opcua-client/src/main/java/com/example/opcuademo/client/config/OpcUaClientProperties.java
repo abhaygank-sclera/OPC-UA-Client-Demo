@@ -261,7 +261,7 @@ public record OpcUaClientProperties(
       List<@NotBlank String> paths,
       List<@NotBlank String> types,
       @DefaultValue({"CONFIGURED", "DI_TYPE", "ENTRY_POINT", "NAMEPLATE_INTERFACE", "IDENTIFICATION",
-          "NAMEPLATE_PROPERTIES", "VENDOR_TYPE", "STRUCTURE"}) List<@NotNull DeviceRule> rules) {
+          "NAMEPLATE_PROPERTIES", "VENDOR_TYPE", "REPEATED_LAYOUT", "STRUCTURE"}) List<@NotNull DeviceRule> rules) {
 
     public Devices {
       excludePaths = excludePaths == null ? List.of() : List.copyOf(excludePaths);

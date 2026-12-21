@@ -9,8 +9,8 @@ import io.sclera.mockvdms.service.OpcuaService.ClientConnection;
 import io.sclera.mockvdms.service.OpcuaService.ClientSettings;
 import io.sclera.mockvdms.service.OpcuaService.ConfigurationRequest;
 import io.sclera.mockvdms.service.OpcuaService.ConfigurationView;
-import io.sclera.mockvdms.service.OpcuaService.FolderCategory;
-import io.sclera.mockvdms.service.OpcuaService.FolderOptions;
+import io.sclera.mockvdms.service.OpcuaService.DeviceCategory;
+import io.sclera.mockvdms.service.OpcuaService.DeviceOptions;
 import io.sclera.mockvdms.service.OpcuaService.Result;
 import io.sclera.mockvdms.service.OpcuaService.Variables;
 import io.sclera.mockvdms.service.ReadingHistory;
@@ -71,22 +71,25 @@ public class OpcuaController {
     return service.clientConnection();
   }
 
-  /** Step 1, "Connect & find folders": the client reconnects only when the security or the user differ. */
+  /** Step 1, "Connect & find devices": the client reconnects only when the security or the user differ. */
   @PostMapping("/client/connect")
   public Map<String, Object> connectClient(@RequestBody ClientSettings settings) {
     return service.connectClient(settings);
   }
 
-  /** Step 2: the folders with values on the client's server, each with its category. */
-  @GetMapping("/folders")
-  public FolderOptions folders() {
-    return service.folders();
+  /**
+   * Step 2: the devices of the client's server with their parts, and the folders of values outside
+   * devices, each with its category.
+   */
+  @GetMapping("/devices")
+  public DeviceOptions devices() {
+    return service.devices();
   }
 
-  /** The user's category for one folder: {@code {"endpoint_url", "node_id", "category": "DEVICE" | "SYSTEM" | null}}. */
-  @PutMapping("/folders/category")
-  public ResponseEntity<Void> folderCategory(@RequestBody FolderCategory request) {
-    service.setFolderCategory(request);
+  /** The user's category for one device or folder: {@code {"endpoint_url", "node_id", "category": "DEVICE" | "SYSTEM" | null}}. */
+  @PutMapping("/devices/category")
+  public ResponseEntity<Void> deviceCategory(@RequestBody DeviceCategory request) {
+    service.setDeviceCategory(request);
     return ResponseEntity.noContent().build();
   }
 
@@ -95,7 +98,7 @@ public class OpcuaController {
   // region configurations
 
   /**
-   * The configurations with status, folder and counts. {@code current} is the first Online one,
+   * The configurations with status, device and counts. {@code current} is the first Online one,
    * {@code client} what the client reported at the last health check.
    */
   @GetMapping("/configurations")
@@ -130,7 +133,7 @@ public class OpcuaController {
     return ResponseEntity.noContent().build();
   }
 
-  /** The folder's variables, with current values read through the client (else the stored ones). */
+  /** The device's variables, with current values read through the client (else the stored ones). */
   @GetMapping("/configurations/{id}/variables")
   public Variables variables(@PathVariable String id) {
     return service.variables(id);
@@ -149,11 +152,12 @@ public class OpcuaController {
   @GetMapping("/configurations/{id}/assets")
   public List<Map<String, Object>> assets(@PathVariable String id) {
     Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
-    jdbc.query("SELECT id, node_id, name, user_data_name, browse_path, category, is_active, node_info "
-            + "FROM opcua_asset WHERE opcua_configuration_id = ? ORDER BY browse_path",
+    jdbc.query("SELECT id, parent_asset_id, node_id, name, user_data_name, browse_path, category, is_active, node_info "
+            + "FROM opcua_asset WHERE opcua_configuration_id = ? ORDER BY parent_asset_id IS NOT NULL, browse_path",
         rs -> {
           Map<String, Object> a = new LinkedHashMap<>();
           a.put("id", rs.getString("id"));
+          a.put("parent_asset_id", rs.getString("parent_asset_id"));
           a.put("node_id", rs.getString("node_id"));
           a.put("name", rs.getString("name"));
           a.put("user_data_name", rs.getString("user_data_name"));

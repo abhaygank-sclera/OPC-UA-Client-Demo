@@ -253,7 +253,8 @@ Each device records the rule that found it (`detectedBy`). The first matching ru
 | 4 | `IDENTIFICATION` | It has a child named **Identification** (a FunctionalGroup, a folder or a HasAddIn AddIn) that holds Properties. | Standard name (DI, Machinery) |
 | 5 | `NAMEPLATE_PROPERTIES` | It has Properties whose BrowseNames are nameplate names from IVendorNameplateType / ITagNameplateType (Manufacturer, Model, SerialNumber, ProductInstanceUri, AssetId, …). | Heuristic on standard names |
 | 6 | `VENDOR_TYPE` | Its TypeDefinition comes from a namespace other than 0, is not a folder, event or state-machine type, and is not a known container (e.g. MachineComponentsType); and it owns Properties or DataVariables itself, or has devices among its parts (HasComponent, HasOrderedComponent, HasAddIn: an assembly, whose parts then list it as their parent; repeated for assemblies of assemblies). | Heuristic |
-| 7 | `STRUCTURE` | Only for variables that no device above claims: the **nearest Object above the variable that is not a folder or container** (the rule this client uses today). | Fallback |
+| 7 | `REPEATED_LAYOUT` | For servers that are only folders: it holds the **same variables as a sibling**, at the same paths below it, at least 2 (a gateway's `Channel1/Meter1` and `Channel1/Meter2` with the same tags). Folders count. Only where no rule above found a device at it, above it or below it; groups (ParameterSet, DeviceSet), excluded Objects and what lies below a Variable never qualify. Layouts are compared along each node's first path. | Heuristic, fallback |
+| 8 | `STRUCTURE` | Only for variables that no device above claims: the **nearest Object above the variable that is not a folder or container** (the rule this client uses today). | Fallback |
 
 **Rule 0, configured devices.** For a server whose model says nothing about devices (for example a
 gateway that shows every device as a plain folder of tags), the devices can be named per server:
@@ -289,7 +290,9 @@ flowchart TD
   P -- yes --> D5[Device: NAMEPLATE_PROPERTIES]
   P -- no --> V{Vendor type that owns<br/>Properties or DataVariables,<br/>or has devices as parts?}
   V -- yes --> D6[Device: VENDOR_TYPE]
-  V -- no --> G{Folder or container?<br/>FolderType, FunctionalGroup,<br/>ParameterSet, MethodSet, SignalSet}
+  V -- no --> R{No device at, above or below it,<br/>and a sibling with the same<br/>variables at the same paths?}
+  R -- yes --> D7[Device: REPEATED_LAYOUT]
+  R -- no --> G{Folder or container?<br/>FolderType, FunctionalGroup,<br/>ParameterSet, MethodSet, SignalSet}
   G -- yes --> T[Pass through: groups for its parent]
   G -- no --> S[Part of the device above it,<br/>or STRUCTURE device if there is none]
 ```
@@ -302,7 +305,7 @@ From each device, walk its hierarchical children:
   containers **ParameterSet**, **MethodSet** and **SignalSet**. Variables below them are listed
   with their path below the device, e.g. `ParameterSet/Power` or `Motor/RPM` (Prosys' `Motor` is a
   folder).
-* **Stop at sub-devices:** a child Object that matches rules 0–6 itself is a device of its own,
+* **Stop at sub-devices:** a child Object that matches rules 0–7 itself is a device of its own,
   shown under its parent (DI: "only the root instance shall be referenced from the DeviceSet").
 * **Absorb unmarked parts:** any other child Object (a DI BlockType, a plain `Parameter` object
   that is no container) is a part of the device, and its variables are listed the same way, e.g.
@@ -364,14 +367,15 @@ what has not been verified yet.
 | **Rule 1** (DI type), **rule 2** by NodeId (standard entry points) | Reliable, but only on servers that implement DI or Machinery | DI implemented halfway: devices below the DI `DeviceSet` but typed `BaseObjectType` are still found by rule 2. |
 | **Rule 3** (nameplate interface), **rule 4** (Identification) | Reliable when present | Many servers have neither, and then these rules say nothing. |
 | **Rule 2 by name**, **rules 5 and 6** | Educated guesses | False positive: an Object with a `Model` Property that is no device; a vendor type for a whole production line, which then counts as one device. False negative: a device without nameplate and without a type of its own. |
-| **Rule 7** (structure) | A guess, as today | See 6.2. |
+| **Rule 7** (repeated layout) | A guess | False positive: two alike folders that are no devices, e.g. test data sorted into `Static` and `Dynamic` (the VDMS list still tells test data apart by its names, section 8). False negative: a single device, or alike devices whose tags differ. |
+| **Rule 8** (structure) | A guess, as today | See 6.2. |
 | **Rule 0** (configured) | Exactly what is configured | Has to be kept up to date per server; a wrong path or type finds nothing. |
 
 ### 6.2 What it cannot find
 
 | Situation | Example | Result | What helps |
 |---|---|---|---|
-| **Devices modelled as plain folders** | A gateway server that shows each device as a folder of tags: `Channel1/Device1/Tag1` | No device: folders are never devices, so the tags count as "outside devices". This happened to Prosys' `Pump1` while it was a folder. | Rule 0: `paths: ["Objects/Channel1/*"]` |
+| **Devices modelled as plain folders** | A gateway server that shows each device as a folder of tags: `Channel1/Device1/Tag1` | Found by rule 7 when two or more devices of one folder have the same tags. A device with a layout of its own is not found: its tags count as "outside devices" (VDMS still lists their folder). This happened to Prosys' `Pump1` while it was a folder. | Rule 0: `paths: ["Objects/Channel1/*"]` |
 | **Devices that exist only in names** | Tags sorted by measurement: `Temperatures/Pump1_Temp`, `Pressures/Pump1_Press` | Nothing in the structure groups Pump1's values. | Not covered. A later extension could group variables by a name pattern (e.g. the part before `_`). |
 | **Flat servers** | All variables in one folder | No devices. | Not covered (as above). |
 | **Devices deeper than `max-depth`** | More than 15 levels below the browse roots | Not reached by discovery. | Raise `opcua.discovery.max-depth`, or add a browse root. |
@@ -408,8 +412,8 @@ the algorithm onto the code and lists where the implementation differs from the 
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `opcua.devices.detection` | `standard` | `standard`: rules 0–7. `structure`: only rule 7, as before. |
-| `opcua.devices.rules` | all eight | The rules that may fire. The order is fixed (section 4). |
+| `opcua.devices.detection` | `standard` | `standard`: rules 0–8. `structure`: only rule 8, as before. |
+| `opcua.devices.rules` | all nine | The rules that may fire. The order is fixed (section 4). |
 | `opcua.devices.paths` | `[]` | Rule 0: browse-path globs of devices, folders allowed. |
 | `opcua.devices.types` | `[]` | Rule 0: ObjectTypes (NodeId or BrowseName) whose instances, subtypes included, are devices. |
 | `opcua.devices.exclude-paths` | `Objects/ServerControl` | Never devices, with everything below them (unchanged). Device detection only: discovery still records them and monitors their variables; `opcua.discovery.exclude-paths` skips them there too. |
@@ -424,10 +428,11 @@ the algorithm onto the code and lists where the implementation differs from the 
 | Step 0, entry points | `DeviceClassifier.isEntryPoint`: DI `DeviceSet` and Machinery `Machines` by NodeId with namespace URI, or an Object named so directly below Objects. |
 | Step 2, rules 0–6 | `device/DeviceClassifier.java` (`detect`), with type checks from `DeviceService.kinds`. |
 | Steps 3 and 5, boundary and duplicates | `device/DeviceIndex.java` (`build` with a classifier): a breadth-first walk upwards over all parents, keyed by NodeId. |
-| Rule 7, structure | `DeviceIndex.build` without a classifier (mode `structure`), and the fallback of the standard build. |
+| Rule 7, repeated layout | `DeviceIndex.repeatedLayouts`, run by the standard build after the classifier's rules: a layout number per Object (the names of the variables below it, along first paths), compared among siblings. |
+| Rule 8, structure | `DeviceIndex.build` without a classifier (mode `structure`), and the fallback of the standard build. |
 | Step 4, roles | `DeviceIndex.kind` and `member`: PROPERTY (with `identification`), VALUE, METHOD. |
 | API and page | `DeviceService` (`detectedBy`, `detectedReason`, `parentDevice`, `methods`), `devices.html` ("found by" tag, "part of", nameplate marks, Methods list). |
-| Tests | `DeviceClassifierTest` (every rule, sub-devices, rules switched off, the demo layout giving the same result as the structure rule), `TypeRefsTest`, `DeviceSettingsBindingTest`, `DeviceDetectionIT` (the demo server with `demo.di-devices: true`: DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE and STRUCTURE end to end). |
+| Tests | `DeviceClassifierTest` (every rule, sub-devices, rules switched off, the demo layout giving the same result as the structure rule, a gateway's alike folders, a repeated layout never overriding another rule), `VdmsDevicesTest` (no repeated layout on the sample server), `TypeRefsTest`, `DeviceSettingsBindingTest`, `DeviceDetectionIT` (the demo server with `demo.di-devices: true`: DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE and STRUCTURE end to end). |
 
 ### Where it differs from the first plan
 
@@ -462,7 +467,7 @@ the algorithm onto the code and lists where the implementation differs from the 
 | The extra HasInterface browse costs time on large servers | Only for Objects that own variables; each type once per run; skipped when `NAMEPLATE_INTERFACE` is off or detection is `structure` |
 | A device reachable from DeviceSet and from a topology or Favorites | Counted once by NodeId (step 5) |
 | Modular devices | Sub-devices listed with `parentDevice`; a root with only sub-devices is listed too |
-| A heuristic rule (2 by name, 5 or 6) misfires on a particular server | Switch it off in `opcua.devices.rules`; `exclude-paths` stays available; `detectedBy` shows which rule fired |
+| A heuristic rule (2 by name, 5, 6 or 7) misfires on a particular server | Switch it off in `opcua.devices.rules`; `exclude-paths` stays available; `detectedBy` shows which rule fired |
 | The server's model says nothing about devices | Rule 0 (`opcua.devices.paths`, `opcua.devices.types`) |
 | The new rules give a worse result on a server | `opcua.devices.detection: structure` |
 
@@ -472,8 +477,10 @@ Section 6 lists the cases no rule covers.
 
 ## 8. Which folders hold device values
 
-VDMS onboards **folders**: Objects with Variables directly under them. On many servers most of them
-have nothing to do with a device. On the OPC Foundation sample server 14 of 28 hold test data or
+VDMS onboards **devices** with all their parts, and lists the folders of values that belong to no
+device on their own (`vdms/VdmsDevices.java`). Where a device goes in that list depends on its
+**folders**: Objects with Variables directly under them. On many servers most of them have nothing to
+do with a device. On the OPC Foundation sample server 14 of 28 hold test data or
 memory buffers. Sections 4 to 7 do not tell them apart: rule 6 takes any vendor type that owns
 variables, so `Data/Static/Scalar` (ScalarValueObjectType) is a "device" there.
 
@@ -484,7 +491,7 @@ that matches wins:
 |---|---|---|---|
 | 1 | `EXCLUDED` | It is, or is inside, an event, condition, state machine or `opcua.devices.exclude-paths` | `SYSTEM` |
 | 2 | `NAMEPLATE_ONLY` | Every variable is a nameplate Property, e.g. an `Identification` folder | `METADATA` |
-| 3 | `DEVICE_MARKER` | Its device, or one above it, was found by one of the rules 0 to 5 | `DEVICE` |
+| 3 | `DEVICE_MARKER` | Its device, or one above it, was found by one of the rules 0 to 5 (a vendor type, a repeated layout or the structure rule marks nothing) | `DEVICE` |
 | 4 | `DATA_TYPE_NAMES` | At least 3 data variables, **all** named as an OPC UA data type, `Value` behind it or not: `Int32`, `DoubleValue` | `SYSTEM` |
 | 4 | `ADDRESS_NAMES` | At least 3 data variables, **all** named as a memory address: 6 or more hexadecimal digits with a 0 to 9 among them | `SYSTEM` |
 | 5 | `TYPED_ASSEMBLY` | Its device has a vendor type and is a part (HasComponent) of a larger vendor-typed device, or has such parts | `DEVICE` |
@@ -502,9 +509,13 @@ that matches wins:
   and a lone `MyDevice` are real devices with no marker.
 * Every result has a `reason`, and `evidence` with what else is known.
 
+**A device's group** in the VDMS list is `DEVICE` when one of its folders is, else `UNKNOWN` when one
+is, else `SYSTEM` or `METADATA`. The reason is the one of the folder that decided, e.g. `FCX001: Part
+of Boiler #1 (BoilerType)`. A folder of values outside devices keeps its own result.
+
 **It only sorts a list.** What is monitored, forwarded and written never depends on it, so a new result
-cannot stop a variable that is onboarded. A user can overrule it per folder in VDMS ("Show as
-device", "Hide"); VDMS stores that.
+cannot stop a variable that is onboarded. A user can overrule it per device (or folder) in VDMS ("Show
+as device", "Hide"); VDMS stores that.
 
 Limits:
 
@@ -515,7 +526,9 @@ Limits:
   next discovery run.
 
 Tests: `FolderClassifierTest`, each rule and the sample server's whole inventory
-(`sample-server-nodes.json`, taken on 2026-12-17) with the exact result of every folder.
+(`sample-server-nodes.json`, taken on 2026-12-17) with the exact result of every folder;
+`VdmsDevicesTest`, the same inventory as VDMS lists it: `Boiler #1` and `Boiler #2` the only `DEVICE`
+entries, each with its seven parts, test data and memory `SYSTEM`.
 
 ---
 

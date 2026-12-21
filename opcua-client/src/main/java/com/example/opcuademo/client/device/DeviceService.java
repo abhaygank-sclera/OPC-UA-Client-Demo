@@ -182,6 +182,16 @@ public class DeviceService {
     return find(nodeId).members().stream().filter(m -> m.kind() == Kind.VALUE).map(Member::node).toList();
   }
 
+  /**
+   * The properties and data variables of a device (not its methods or the variables of its parts), as
+   * discovery recorded them.
+   *
+   * @throws DeviceNotFoundException if no device has this NodeId
+   */
+  public List<NodeSummary> variables(String nodeId) {
+    return find(nodeId).members().stream().filter(m -> m.kind() != Kind.METHOD).map(Member::node).toList();
+  }
+
   /** @throws DeviceNotFoundException if no device has this NodeId */
   public DeviceDetails details(String nodeId) {
     Device device = find(nodeId);
@@ -380,7 +390,7 @@ public class DeviceService {
   }
 
   /** Without the ObjectTypeTree: events, conditions, alarms and state machines by name. */
-  static boolean isExcludedTypeName(String type) {
+  public static boolean isExcludedTypeName(String type) {
     return type != null && (type.endsWith("EventType") || type.endsWith("ConditionType")
         || type.endsWith("AlarmType") || type.endsWith("StateMachineType"));
   }

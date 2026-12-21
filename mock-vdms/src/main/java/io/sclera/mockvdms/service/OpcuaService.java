@@ -42,10 +42,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClientException;
 
 /**
- * The OPC UA integration of the mock VDMS. A configuration is one folder of an OPC UA server (an
- * Object with variables directly under it) plus the credentials: its row in {@code
- * opcua_configuration}, the folder as its one {@code opcua_asset}, and the folder's variables as
- * {@code opcua_asset_attributes}, active once onboarded. The client holds one connection, so the
+ * The OPC UA integration of the mock VDMS. A configuration is one device of an OPC UA server, with all
+ * its parts, plus the credentials: its row in {@code opcua_configuration}, the device and each part as
+ * an {@code opcua_asset} (a part linked to the part it is in by {@code parent_asset_id}), and their
+ * variables as {@code opcua_asset_attributes} of their own part, active once onboarded. A configuration
+ * made before devices were listed has one folder as its only asset, and keeps working. The client holds one connection, so the
  * configurations on the server it is connected to are all served at once; a configuration on
  * another server is Offline until the client is back there. The health loop pushes every
  * configuration on the client's server that the client does not serve (after a client restart).
@@ -63,11 +64,18 @@ public class OpcuaService {
    *
    * @param password may be blank: the client keeps the password of its session (and an edit keeps
    *     the stored one)
-   * @param folder_node_id the folder with values chosen in step 2
+   * @param node_id the device chosen in step 2 (or a folder of values outside devices)
+   * @param folder_node_id the same, as pages sent it before devices were listed
    */
   public record ConfigurationRequest(
       String name, String endpoint_url, String security_policy_uri, String message_security_mode,
-      String user_token_type, String username, String password, String folder_node_id) {}
+      String user_token_type, String username, String password, String node_id, String folder_node_id) {
+
+    /** {@code node_id}, else {@code folder_node_id}. */
+    String chosen() {
+      return node_id != null && !node_id.isBlank() ? node_id : folder_node_id;
+    }
+  }
 
   /** Body of {@code POST /api/opcua/client/connect}: step 1's server and credentials. */
   public record ClientSettings(
@@ -97,8 +105,27 @@ public class OpcuaService {
       String security_policy, String message_security_mode, String user_token_type, String username,
       String error) {}
 
-  /** The folder of a configuration. */
-  public record FolderView(String asset_id, String node_id, String browse_path, String name, String display_name) {}
+  /**
+   * The device of a configuration: its asset without a parent. A configuration made before devices
+   * were listed has a folder there, its only asset.
+   *
+   * @param device what the client said about the device: the asset itself, or for a folder the device
+   *     above it; null when there is none (or it is not known yet)
+   * @param parts how many assets the configuration has, the device included
+   */
+  public record RootView(
+      String asset_id, String node_id, String browse_path, String name, String display_name, DeviceView device,
+      int parts) {}
+
+  /**
+   * The device an asset describes, as the client said: the asset itself, or for a folder the device
+   * above it. A field the server does not provide is null.
+   *
+   * @param part_of the name of the larger device it is a part of
+   */
+  public record DeviceView(
+      String name, String type, String path, String part_of, String manufacturer, String model, String serial_number,
+      String hardware_revision, String software_revision, String asset_id) {}
 
   /**
    * One configuration for the list.
@@ -106,46 +133,54 @@ public class OpcuaService {
    * @param status Online (served and connected), Connecting, or Offline
    * @param status_reason why it is not Online, for the page
    * @param other_server the client is on another server than this configuration's
-   * @param variables_total the folder's variables VDMS knows
+   * @param variables_total the device's variables VDMS knows
    * @param variables_active the onboarded ones
    */
   public record ConfigurationView(
       String id, String name, String endpoint_url, String security_policy_uri, String message_security_mode,
       String user_token_type, String username, boolean has_password, Boolean is_connected, String status,
-      String status_reason, boolean other_server, FolderView folder, long variables_total, long variables_active) {}
+      String status_reason, boolean other_server, RootView root, long variables_total, long variables_active) {}
 
-  /** A configuration that uses a folder. */
+  /** A configuration that uses a device. */
   public record Used(String id, String name) {}
 
   /**
-   * One folder with values on the client's server, for step 2.
+   * One device of the client's server with all its parts, or one folder of values outside devices, for
+   * step 2.
    *
+   * @param device true for a device, false for a folder of values that belong to no device
+   * @param detected_by the client's device rule that found it
+   * @param parts how many parts it has, itself included
+   * @param names the first few names of its parts, or of its variables when it has no other part
    * @param category DEVICE, SYSTEM, METADATA or UNKNOWN: the user's word when {@code overridden}, else the
-   *     client's. It only groups the list; every folder can be chosen
+   *     client's. It only groups the list; everything can be chosen
    * @param auto_category what the client's rules say
    * @param rule the rule behind {@code auto_category}
    * @param reason what that rule found
-   * @param evidence what else the client knows about the folder
+   * @param evidence what else the client knows about it
    * @param configured_by the configurations using it
    */
-  public record FolderOption(
-      String node_id, String path, String display_name, String type_definition, boolean device, int variables,
-      List<String> names, String category, String auto_category, boolean overridden, String rule, String reason,
-      List<String> evidence, List<Used> configured_by) {}
+  public record DeviceOption(
+      String node_id, String path, String display_name, String type_definition, boolean device, String detected_by,
+      int parts, int variables, List<String> names, String category, String auto_category, boolean overridden,
+      String rule, String reason, List<String> evidence, List<Used> configured_by) {}
 
   /**
-   * Body of {@code PUT /api/opcua/folders/category}.
+   * Body of {@code PUT /api/opcua/devices/category}.
    *
    * @param category DEVICE or SYSTEM; null goes back to the client's own result
    */
-  public record FolderCategory(String endpoint_url, String node_id, String category) {}
+  public record DeviceCategory(String endpoint_url, String node_id, String category) {}
 
-  /** Answer of {@code GET /api/opcua/folders}. */
-  public record FolderOptions(String endpoint_url, boolean discovering, List<FolderOption> folders) {}
+  /** Answer of {@code GET /api/opcua/devices}. */
+  public record DeviceOptions(String endpoint_url, boolean discovering, List<DeviceOption> devices) {}
 
   /**
-   * One variable of a configuration's folder, for "Onboard variables".
+   * One variable of a configuration's device, for "Onboard variables".
    *
+   * @param asset_id the part it belongs to
+   * @param part the part's name, as in its browse path (e.g. {@code LIX001})
+   * @param part_path the part's browse path
    * @param access {@code Read} or {@code Read / Write} (UserAccessLevel, else AccessLevel)
    * @param state_labels what the values mean, by the value as text, e.g. {@code {"true": "Running"}}; or null
    * @param definition how the server says the value is produced, or null
@@ -153,9 +188,10 @@ public class OpcuaService {
    * @param value the current value: read live when {@code live}, else the last one stored
    */
   public record VariableRow(
-      String id, String node_id, String name, String display_name, String browse_path, String data_type, String unit,
-      Double eu_low, Double eu_high, String access, boolean writable, String description, JsonNode state_labels,
-      String definition, boolean nameplate, boolean is_active, Object value, String status_code, Object source_timestamp) {}
+      String id, String asset_id, String part, String part_path, String node_id, String name, String display_name,
+      String browse_path, String data_type, String unit, Double eu_low, Double eu_high, String access, boolean writable,
+      String description, JsonNode state_labels, String definition, boolean nameplate, boolean is_active, Object value,
+      String status_code, Object source_timestamp) {}
 
   /**
    * Answer of {@code GET /api/opcua/configurations/{id}/variables}.
@@ -163,7 +199,7 @@ public class OpcuaService {
    * @param live whether the values were read from the server just now
    * @param error why they were not, or null
    */
-  public record Variables(String configuration_id, FolderView folder, boolean live, String error, List<VariableRow> variables) {}
+  public record Variables(String configuration_id, RootView root, boolean live, String error, List<VariableRow> variables) {}
 
   private final VdmsRepository vdmsRepository;
   private final OpcuaConfigurationRepository configurations;
@@ -216,7 +252,7 @@ public class OpcuaService {
 
   // region list and client
 
-  /** The configurations with their folder, counts and status. */
+  /** The configurations with their device, counts and status. */
   @Transactional(readOnly = true)
   public List<ConfigurationView> list() {
     Map<String, long[]> counts = new HashMap<>();
@@ -259,7 +295,7 @@ public class OpcuaService {
     }
     return new ConfigurationView(c.getId(), c.getName(), c.getEndpoint_url(), c.getSecurity_policy_uri(),
         c.getMessage_security_mode(), c.getUser_token_type(), c.getUsername(), c.getPassword() != null,
-        c.getIs_connected(), status, reason, otherServer, folderOf(c), counts[0], counts[1]);
+        c.getIs_connected(), status, reason, otherServer, rootOf(c), counts[0], counts[1]);
   }
 
   /** The client's own connection, to fill in step 1. */
@@ -279,7 +315,7 @@ public class OpcuaService {
   }
 
   /**
-   * Step 1, "Connect & find folders": when the settings differ from the client's session (other
+   * Step 1, "Connect & find devices": when the settings differ from the client's session (other
    * security, or another user), the client reconnects with them, as its own Connect dialog does. The
    * server is always the client's: a configuration uses the server the client is on.
    *
@@ -324,44 +360,48 @@ public class OpcuaService {
     return answer;
   }
 
-  /** Step 2: the folders with values on the client's server, each with the configurations already using it. */
+  /**
+   * Step 2: the devices of the client's server with their parts, and the folders of values outside
+   * devices, each with the configurations already using it.
+   */
   @Transactional(readOnly = true)
-  public FolderOptions folders() {
-    JsonNode answer = client.folders();
+  public DeviceOptions devices() {
+    JsonNode answer = client.devices();
     Map<String, List<Used>> usedBy = new HashMap<>();
-    jdbc.query("SELECT a.node_id, c.id, c.name FROM opcua_asset a JOIN opcua_configuration c ON c.id = a.opcua_configuration_id",
+    jdbc.query("SELECT a.node_id, c.id, c.name FROM opcua_asset a JOIN opcua_configuration c ON c.id = a.opcua_configuration_id "
+            + "WHERE a.parent_asset_id IS NULL",
         rs -> {
           usedBy.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(new Used(rs.getString(2), rs.getString(3)));
         });
     String endpoint = text(answer, "endpointUrl");
     Map<String, String> chosen = overrides.findAll().stream()
         .collect(Collectors.toMap(OpcuaFolderOverride::getId, OpcuaFolderOverride::getCategory));
-    List<FolderOption> folders = new ArrayList<>();
-    for (JsonNode f : answer.path("folders")) {
-      String nodeId = text(f, "nodeId");
-      String auto = orDefault(text(f, "category"), "UNKNOWN");
+    List<DeviceOption> devices = new ArrayList<>();
+    for (JsonNode d : answer.path("devices")) {
+      String nodeId = text(d, "nodeId");
+      String auto = orDefault(text(d, "category"), "UNKNOWN");
       String override = chosen.get(overrideId(endpoint, nodeId));
-      folders.add(new FolderOption(nodeId, text(f, "path"), text(f, "displayName"), text(f, "typeDefinition"),
-          f.path("device").asBoolean(false), f.path("variables").asInt(), texts(f.path("names")),
-          override != null ? override : auto, auto, override != null, text(f, "rule"), text(f, "reason"),
-          texts(f.path("evidence")), usedBy.getOrDefault(nodeId, List.of())));
+      devices.add(new DeviceOption(nodeId, text(d, "path"), text(d, "displayName"), text(d, "typeDefinition"),
+          d.path("device").asBoolean(false), text(d, "detectedBy"), d.path("parts").asInt(1), d.path("variables").asInt(),
+          texts(d.path("names")), override != null ? override : auto, auto, override != null, text(d, "rule"),
+          text(d, "reason"), texts(d.path("evidence")), usedBy.getOrDefault(nodeId, List.of())));
     }
-    return new FolderOptions(endpoint, answer.path("discoveredAt").isNull(), folders);
+    return new DeviceOptions(endpoint, answer.path("discoveredAt").isNull(), devices);
   }
 
   /**
-   * "Show as device", "Hide" and "Reset" in step 2: the user's category for one folder of a server, kept
-   * until it is reset. It changes the list only, never what is onboarded.
+   * "Show as device", "Hide" and "Reset" in step 2: the user's category for one device (or folder) of a
+   * server, kept until it is reset. It changes the list only, never what is onboarded.
    */
   @Transactional
-  public void setFolderCategory(FolderCategory r) {
+  public void setDeviceCategory(DeviceCategory r) {
     String endpoint = required(r.endpoint_url(), "endpoint_url").trim();
     String nodeId = required(r.node_id(), "node_id");
     String id = overrideId(endpoint, nodeId);
     String category = blankToNull(r.category());
     if (category == null) {
       overrides.findById(id).ifPresent(overrides::delete);
-      log.info("Folder {} on {}: category back to automatic", nodeId, endpoint);
+      log.info("Device or folder {} on {}: category back to automatic", nodeId, endpoint);
       return;
     }
     if (!"DEVICE".equals(category) && !"SYSTEM".equals(category)) {
@@ -375,7 +415,7 @@ public class OpcuaService {
     override.setCategory(category);
     override.setTimestamp(NodeKeys.now());
     overrides.save(override);
-    log.info("Folder {} on {}: category set to {}", nodeId, endpoint, category);
+    log.info("Device or folder {} on {}: category set to {}", nodeId, endpoint, category);
   }
 
   private String overrideId(String endpointUrl, String nodeId) {
@@ -387,63 +427,65 @@ public class OpcuaService {
   // region configurations
 
   /**
-   * Step 2, "Save configuration": the configuration on the client's server, its folder (active) and
-   * the folder's variables (inactive until onboarded). Then it is pushed, so the client serves it.
+   * Step 2, "Save configuration": the configuration on the client's server, its device and every part of
+   * it (one asset each), and their variables (inactive until onboarded). Then it is pushed, so the client
+   * serves it.
    */
   @Transactional
   public ConfigurationView create(ConfigurationRequest r) {
     String name = required(r.name(), "name").trim();
-    String folderNodeId = required(r.folder_node_id(), "folder_node_id");
-    JsonNode folder = folderOnClientServer(r.endpoint_url(), folderNodeId);
+    String nodeId = required(r.chosen(), "node_id");
+    JsonNode device = deviceOnClientServer(r.endpoint_url(), nodeId);
     OpcuaConfiguration c = new OpcuaConfiguration();
     c.setId(UUID.randomUUID().toString());
     c.setVdms(vdmsRepository.getReferenceById(vdmsId));
     c.setName(name);
-    apply(c, r, folder);
+    apply(c, r, device);
     c.setConnection_options("{\"endpointSubstitution\": true}");
     c = configurations.save(c);
-    int points = writeFolder(c, folder.path("folder"));
+    int points = writeDevice(c, device.path("parts"));
     attributes.flush();
     Result pushed = push(c);
-    log.info("Configuration {} created: folder {} with {} variables. {}", name,
-        text(folder.path("folder"), "browsePath"), points, pushed.message());
+    log.info("Configuration {} created: {} with {} parts and {} variables. {}", name,
+        text(device.path("parts").path(0).path("asset"), "browsePath"), device.path("parts").size(), points,
+        pushed.message());
     return view(c, new long[] {points, 0});
   }
 
   /**
-   * Edit: name, credentials and folder. A new folder replaces the old one's rows, so the variables
-   * onboarded from the old folder are gone. A blank password keeps the stored one.
+   * Edit: name, credentials and device. A new device replaces the old one's rows, so the variables
+   * onboarded from the old device are gone. A blank password keeps the stored one.
    */
   @Transactional
   public ConfigurationView update(String id, ConfigurationRequest r) {
     OpcuaConfiguration c = find(id);
     c.setName(required(r.name(), "name").trim());
-    FolderView current = folderOf(c);
-    String folderNodeId = blankToNull(r.folder_node_id());
-    boolean newFolder = folderNodeId != null && (current == null || !folderNodeId.equals(current.node_id()));
-    JsonNode folder = newFolder ? folderOnClientServer(r.endpoint_url(), folderNodeId) : null;
+    RootView current = rootOf(c);
+    String nodeId = blankToNull(r.chosen());
+    boolean newDevice = nodeId != null && (current == null || !nodeId.equals(current.node_id()));
+    JsonNode device = newDevice ? deviceOnClientServer(r.endpoint_url(), nodeId) : null;
     String keptPassword = c.getPassword();
-    apply(c, r, folder);
+    apply(c, r, device);
     if (blankToNull(r.password()) == null && "UserName".equalsIgnoreCase(c.getUser_token_type())
         && Objects.equals(c.getUsername(), blankToNull(r.username()))) {
       c.setPassword(keptPassword);
     }
     configurations.save(c);
-    if (newFolder) {
+    if (newDevice) {
       attributes.deleteByConfiguration(c.getId());
       assets.deleteByConfiguration(c.getId());
       attributes.flush();
-      writeFolder(c, folder.path("folder"));
+      writeDevice(c, device.path("parts"));
       attributes.flush();
     }
     Result pushed = push(c);
-    log.info("Configuration {} saved{}. {}", c.getName(), newFolder ? " with a new folder" : "", pushed.message());
+    log.info("Configuration {} saved{}. {}", c.getName(), newDevice ? " with a new device" : "", pushed.message());
     return list().stream().filter(v -> v.id().equals(c.getId())).findFirst().orElseThrow();
   }
 
-  /** Fills the row from the request; the endpoint is the folder's server (the client's). */
-  private void apply(OpcuaConfiguration c, ConfigurationRequest r, JsonNode folder) {
-    String endpoint = folder != null && text(folder, "endpointUrl") != null ? text(folder, "endpointUrl")
+  /** Fills the row from the request; the endpoint is the device's server (the client's). */
+  private void apply(OpcuaConfiguration c, ConfigurationRequest r, JsonNode device) {
+    String endpoint = device != null && text(device, "endpointUrl") != null ? text(device, "endpointUrl")
         : orDefault(r.endpoint_url(), c.getEndpoint_url());
     c.setEndpoint_url(required(endpoint, "endpoint_url"));
     c.setSecurity_policy_uri(orDefault(r.security_policy_uri(), POLICY_URI + "None"));
@@ -455,14 +497,14 @@ public class OpcuaService {
     c.setPassword(userName ? blankToNull(r.password()) : null);
   }
 
-  /** The folder from the client, which must be on the configuration's server. */
-  private JsonNode folderOnClientServer(String endpointUrl, String folderNodeId) {
-    JsonNode folder = client.folder(folderNodeId);
-    String on = text(folder, "endpointUrl");
+  /** The device with its parts from the client, which must be on the configuration's server. */
+  private JsonNode deviceOnClientServer(String endpointUrl, String nodeId) {
+    JsonNode device = client.device(nodeId);
+    String on = text(device, "endpointUrl");
     if (endpointUrl != null && !endpointUrl.isBlank() && on != null && !sameServer(on, endpointUrl)) {
       throw new IllegalArgumentException("The OPC UA client is on " + on + ", not " + endpointUrl);
     }
-    return folder;
+    return device;
   }
 
   /** Re-sends the configuration and its onboarded variables to the client. */
@@ -490,44 +532,49 @@ public class OpcuaService {
   // region variables
 
   /**
-   * The folder's variables for "Onboard variables", with current values read through the client.
-   * Variables the server added since are added (inactive). When the client cannot read them (it is
-   * on another server, or does not answer), the stored rows and last values are returned.
+   * The device's variables for "Onboard variables", with current values read through the client: the
+   * device's own first, then each part's by its path, nameplates last within each. Variables and parts
+   * the server added since are added (inactive). When the client cannot read them (it is on another
+   * server, or does not answer), the stored rows and last values are returned.
    */
   @Transactional
   public Variables variables(String configurationId) {
     OpcuaConfiguration c = find(configurationId);
-    FolderView folder = folderOf(c);
-    if (folder == null) {
-      throw new NoSuchElementException("Configuration " + c.getName() + " has no folder");
+    RootView root = rootOf(c);
+    if (root == null) {
+      throw new NoSuchElementException("Configuration " + c.getName() + " has no device");
     }
     JsonNode values = null;
     String error = null;
     try {
-      JsonNode live = client.folder(folder.node_id());
+      JsonNode live = client.device(root.node_id());
       String on = text(live, "endpointUrl");
       if (on != null && !sameServer(on, c.getEndpoint_url())) {
         error = "The OPC UA client is on " + on + ": showing the last values stored";
       } else {
-        writeFolder(c, live.path("folder"));
+        writeDevice(c, live.path("parts"));
         attributes.flush();
         values = live.path("values");
       }
     } catch (RestClientException e) {
-      error = "The OPC UA client could not read the folder (" + e.getMessage() + "): showing the last values stored";
+      error = "The OPC UA client could not read the device (" + e.getMessage() + "): showing the last values stored";
     }
     List<VariableRow> rows = new ArrayList<>();
-    for (Map<String, Object> row : jdbc.queryForList("SELECT id, node_id, name, display_name, browse_path, data_type, "
-        + "unit, is_active, value, status_code, source_timestamp, "
-        + "JSON_VALUE(node_info, '$.description') AS description, "
-        + "JSON_EXTRACT(node_info, '$.stateLabels') AS state_labels, "
-        + "JSON_VALUE(node_info, '$.definition') AS definition, "
-        + "JSON_VALUE(node_info, '$.nameplate') AS nameplate, "
-        + "JSON_VALUE(node_info, '$.euRange.low' RETURNING DOUBLE) AS eu_low, "
-        + "JSON_VALUE(node_info, '$.euRange.high' RETURNING DOUBLE) AS eu_high, "
-        + "COALESCE(JSON_VALUE(node_info, '$.userAccessLevel' RETURNING SIGNED), "
-        + "JSON_VALUE(node_info, '$.accessLevel' RETURNING SIGNED)) AS access_level "
-        + "FROM opcua_asset_attributes WHERE opcua_configuration_id = ? ORDER BY browse_path", c.getId())) {
+    Map<String, Integer> partOrder = new HashMap<>();
+    for (Map<String, Object> row : jdbc.queryForList("SELECT p.id, p.opcua_asset_id, a.name AS part, "
+        + "a.browse_path AS part_path, p.node_id, p.name, p.display_name, p.browse_path, p.data_type, "
+        + "p.unit, p.is_active, p.value, p.status_code, p.source_timestamp, "
+        + "JSON_VALUE(p.node_info, '$.description') AS description, "
+        + "JSON_EXTRACT(p.node_info, '$.stateLabels') AS state_labels, "
+        + "JSON_VALUE(p.node_info, '$.definition') AS definition, "
+        + "JSON_VALUE(p.node_info, '$.nameplate') AS nameplate, "
+        + "JSON_VALUE(p.node_info, '$.euRange.low' RETURNING DOUBLE) AS eu_low, "
+        + "JSON_VALUE(p.node_info, '$.euRange.high' RETURNING DOUBLE) AS eu_high, "
+        + "COALESCE(JSON_VALUE(p.node_info, '$.userAccessLevel' RETURNING SIGNED), "
+        + "JSON_VALUE(p.node_info, '$.accessLevel' RETURNING SIGNED)) AS access_level "
+        + "FROM opcua_asset_attributes p JOIN opcua_asset a ON a.id = p.opcua_asset_id "
+        + "WHERE p.opcua_configuration_id = ? "
+        + "ORDER BY a.parent_asset_id IS NOT NULL, a.browse_path, a.id, p.browse_path", c.getId())) {
       String nodeId = (String) row.get("node_id");
       JsonNode v = values == null ? null : values.get(nodeId);
       Object value = v == null ? row.get("value") : valueOf(v.path("value"));
@@ -535,16 +582,19 @@ public class OpcuaService {
       Object sourceTimestamp = v == null ? row.get("source_timestamp")
           : NodeKeys.epochMillis(text(v, "sourceTimestamp"));
       boolean writable = row.get("access_level") instanceof Number n && (n.intValue() & CURRENT_WRITE) != 0;
-      rows.add(new VariableRow((String) row.get("id"), nodeId, (String) row.get("name"),
-          (String) row.get("display_name"), (String) row.get("browse_path"), (String) row.get("data_type"),
-          (String) row.get("unit"), number(row.get("eu_low")), number(row.get("eu_high")),
+      String assetId = (String) row.get("opcua_asset_id");
+      partOrder.putIfAbsent(assetId, partOrder.size());
+      rows.add(new VariableRow((String) row.get("id"), assetId, (String) row.get("part"), (String) row.get("part_path"),
+          nodeId, (String) row.get("name"), (String) row.get("display_name"), (String) row.get("browse_path"),
+          (String) row.get("data_type"), (String) row.get("unit"), number(row.get("eu_low")), number(row.get("eu_high")),
           writable ? "Read / Write" : "Read", writable, (String) row.get("description"),
           parse((String) row.get("state_labels")), (String) row.get("definition"), "true".equals(row.get("nameplate")),
           Boolean.TRUE.equals(row.get("is_active")) || Integer.valueOf(1).equals(row.get("is_active")),
           value, status, sourceTimestamp));
     }
-    rows.sort(Comparator.comparing(VariableRow::nameplate)); // stable: by browse path within each half
-    return new Variables(c.getId(), folder, values != null, error, rows);
+    // stable: by browse path within each part and half
+    rows.sort(Comparator.comparing((VariableRow r) -> partOrder.get(r.asset_id())).thenComparing(VariableRow::nameplate));
+    return new Variables(c.getId(), rootOf(c), values != null, error, rows);
   }
 
   /** "Onboard variables": makes these variables of the configuration active and pushes them. */
@@ -605,73 +655,110 @@ public class OpcuaService {
   // region rows
 
   /**
-   * Writes the folder as the configuration's asset (active) and its variables as points: new ones
-   * inactive, known ones (by node_key) get the server's current names and node_info and keep what
-   * was set here (display_name, is_active).
+   * Writes the device and each of its parts as an asset of the configuration (active), each linked to
+   * the part it is in, and their variables as points of their own part: new ones inactive, known ones
+   * (by node_key) get the server's current names, part and node_info and keep what was set here
+   * (display_name, is_active). Assets and points the client no longer lists are kept.
    *
-   * @param a the client's {@code VdmsOnboarding.Asset} JSON
-   * @return how many variables the folder has
+   * @param parts the client's {@code VdmsDevices.Part} JSON: the device first, then its parts
+   * @return how many variables the parts have
    */
-  private int writeFolder(OpcuaConfiguration c, JsonNode a) {
-    String assetNodeId = required(text(a, "nodeId"), "folder nodeId");
-    String assetKey = NodeKeys.of(assetNodeId);
-    OpcuaAsset asset = assets.findByConfiguration(c.getId()).stream()
-        .filter(x -> assetKey.equals(x.getNode_key())).findFirst().orElse(null);
-    if (asset == null) {
-      asset = new OpcuaAsset();
-      asset.setId(UUID.randomUUID().toString());
-      asset.setOpcua_configuration(c);
-      asset.setNode_key(assetKey);
-      asset.setCategory("device".equals(text(a, "kind")) ? "device" : "generic");
+  private int writeDevice(OpcuaConfiguration c, JsonNode parts) {
+    Map<String, OpcuaAsset> knownAssets = assets.findByConfiguration(c.getId()).stream()
+        .collect(Collectors.toMap(OpcuaAsset::getNode_key, Function.identity(), (x, y) -> x));
+    // Every part's row id first, so each part can name its parent whatever order the parts come in.
+    Map<String, String> idOf = new HashMap<>();
+    for (JsonNode part : parts) {
+      String nodeId = required(text(part.path("asset"), "nodeId"), "part nodeId");
+      OpcuaAsset known = knownAssets.get(NodeKeys.of(nodeId));
+      idOf.putIfAbsent(nodeId, known != null ? known.getId() : UUID.randomUUID().toString());
     }
-    asset.setIs_active(true);
-    asset.setUser_data_name(c.getName());
-    asset.setNode_id(assetNodeId);
-    asset.setNamespace_uri(Objects.requireNonNullElse(text(a, "namespaceUri"), ""));
-    asset.setBrowse_path(text(a, "browsePath"));
-    asset.setName(text(a, "name"));
-    asset.setNode_info(toJson(a.path("nodeInfo")));
-    asset.setTimestamp(NodeKeys.now());
-    // The ids are assigned here, so save() merges: a new row comes back as a managed copy, which
-    // the points must reference.
-    asset = assets.save(asset);
-
-    Map<String, OpcuaAssetAttributes> known = attributes.findByConfiguration(c.getId()).stream()
+    Map<String, OpcuaAssetAttributes> knownPoints = attributes.findByConfiguration(c.getId()).stream()
         .collect(Collectors.toMap(OpcuaAssetAttributes::getNode_key, Function.identity()));
     int count = 0;
-    for (JsonNode p : a.path("points")) {
-      String nodeId = text(p, "nodeId");
-      if (nodeId == null) {
-        continue;
+    for (JsonNode part : parts) {
+      JsonNode a = part.path("asset");
+      String assetNodeId = text(a, "nodeId");
+      String assetKey = NodeKeys.of(assetNodeId);
+      OpcuaAsset asset = knownAssets.get(assetKey);
+      if (asset == null) {
+        asset = new OpcuaAsset();
+        asset.setId(idOf.get(assetNodeId));
+        asset.setOpcua_configuration(c);
+        asset.setNode_key(assetKey);
+        asset.setCategory("device".equals(text(a, "kind")) ? "device" : "generic");
       }
-      String key = NodeKeys.of(nodeId);
-      OpcuaAssetAttributes point = known.get(key);
-      if (point == null) {
-        point = new OpcuaAssetAttributes();
-        point.setId(UUID.randomUUID().toString());
-        point.setOpcua_configuration(c);
-        point.setNode_key(key);
-        point.setDisplay_name(text(p, "displayName"));
-        point.setIs_active(false);
+      String parentNodeId = text(part, "parentNodeId");
+      String parentId = parentNodeId == null || parentNodeId.equals(assetNodeId) ? null : idOf.get(parentNodeId);
+      asset.setParent_asset_id(parentId);
+      asset.setIs_active(true);
+      if (parentId == null) {
+        asset.setUser_data_name(c.getName());
       }
-      point.setOpcua_asset(asset);
-      point.setNode_id(nodeId);
-      point.setNamespace_uri(Objects.requireNonNullElse(text(p, "namespaceUri"), ""));
-      point.setBrowse_path(text(p, "browsePath"));
-      point.setName(text(p, "name"));
-      point.setData_type(text(p, "dataType"));
-      point.setUnit(text(p, "unit"));
-      point.setNode_info(toJson(p.path("nodeInfo")));
-      known.put(key, attributes.save(point));
-      count++;
+      asset.setNode_id(assetNodeId);
+      asset.setNamespace_uri(Objects.requireNonNullElse(text(a, "namespaceUri"), ""));
+      asset.setBrowse_path(text(a, "browsePath"));
+      asset.setName(text(a, "name"));
+      asset.setNode_info(toJson(a.path("nodeInfo")));
+      asset.setTimestamp(NodeKeys.now());
+      // The ids are assigned here, so save() merges: a new row comes back as a managed copy, which
+      // the points must reference.
+      asset = assets.save(asset);
+      knownAssets.put(assetKey, asset);
+
+      for (JsonNode p : a.path("points")) {
+        String nodeId = text(p, "nodeId");
+        if (nodeId == null) {
+          continue;
+        }
+        String key = NodeKeys.of(nodeId);
+        OpcuaAssetAttributes point = knownPoints.get(key);
+        if (point == null) {
+          point = new OpcuaAssetAttributes();
+          point.setId(UUID.randomUUID().toString());
+          point.setOpcua_configuration(c);
+          point.setNode_key(key);
+          point.setDisplay_name(text(p, "displayName"));
+          point.setIs_active(false);
+        }
+        point.setOpcua_asset(asset);
+        point.setNode_id(nodeId);
+        point.setNamespace_uri(Objects.requireNonNullElse(text(p, "namespaceUri"), ""));
+        point.setBrowse_path(text(p, "browsePath"));
+        point.setName(text(p, "name"));
+        point.setData_type(text(p, "dataType"));
+        point.setUnit(text(p, "unit"));
+        point.setNode_info(toJson(p.path("nodeInfo")));
+        knownPoints.put(key, attributes.save(point));
+        count++;
+      }
     }
     return count;
   }
 
-  private FolderView folderOf(OpcuaConfiguration c) {
-    return assets.findByConfiguration(c.getId()).stream().findFirst()
-        .map(a -> new FolderView(a.getId(), a.getNode_id(), a.getBrowse_path(), a.getName(), displayName(a)))
+  /**
+   * The configuration's device: its asset without a parent (the only asset of a configuration made
+   * before devices were listed); null when it has none.
+   */
+  private RootView rootOf(OpcuaConfiguration c) {
+    List<OpcuaAsset> all = assets.findByConfiguration(c.getId());
+    return all.stream().filter(a -> a.getParent_asset_id() == null)
+        .min(Comparator.comparing((OpcuaAsset a) -> a.getBrowse_path().length()).thenComparing(OpcuaAsset::getBrowse_path))
+        .map(a -> new RootView(a.getId(), a.getNode_id(), a.getBrowse_path(), a.getName(), displayName(a),
+            deviceOf(parse(a.getNode_info())), all.size()))
         .orElse(null);
+  }
+
+  /** The device in an asset's {@code node_info}: its {@code device} and the nameplate in {@code deviceInfo}. */
+  private static DeviceView deviceOf(JsonNode info) {
+    JsonNode device = info == null ? null : info.get("device");
+    if (device == null || device.isNull()) {
+      return null;
+    }
+    JsonNode nameplate = info.path("deviceInfo");
+    return new DeviceView(text(device, "name"), text(device, "type"), text(device, "path"), text(device, "partOf"),
+        text(nameplate, "manufacturer"), text(nameplate, "model"), text(nameplate, "serialNumber"),
+        text(nameplate, "hardwareRevision"), text(nameplate, "softwareRevision"), text(device, "assetId"));
   }
 
   private String displayName(OpcuaAsset a) {
@@ -743,6 +830,46 @@ public class OpcuaService {
         log.info("Client does not serve {}: pushing it", c.getName());
         push(c);
       }
+      if (up) {
+        addDevice(c);
+      }
+    }
+  }
+
+  /**
+   * Asks the client for the device of assets stored without one: saved before VDMS kept it, or while
+   * the client could not tell. Once every asset has it (null when there is none) this does nothing.
+   * Only the assets' own rows are written, never the variables or their values.
+   */
+  private void addDevice(OpcuaConfiguration c) {
+    List<OpcuaAsset> missing = assets.findByConfiguration(c.getId()).stream().filter(a -> {
+      JsonNode known = parse(a.getNode_info());
+      return known == null || !known.has("device");
+    }).toList();
+    RootView root = missing.isEmpty() ? null : rootOf(c);
+    if (root == null) {
+      return;
+    }
+    try {
+      JsonNode live = client.device(root.node_id());
+      String on = text(live, "endpointUrl");
+      if (on == null || !sameServer(on, c.getEndpoint_url())) {
+        return;
+      }
+      Map<String, JsonNode> infoOf = new HashMap<>();
+      for (JsonNode part : live.path("parts")) {
+        infoOf.put(text(part.path("asset"), "nodeId"), part.path("asset").path("nodeInfo"));
+      }
+      for (OpcuaAsset asset : missing) {
+        JsonNode info = infoOf.get(asset.getNode_id());
+        if (info != null && info.has("device")) {
+          asset.setNode_info(toJson(info));
+          assets.save(asset);
+          log.info("Configuration {}: device of {}: {}", c.getName(), asset.getName(), text(info.path("device"), "name"));
+        }
+      }
+    } catch (RestClientException e) {
+      log.debug("Device of {} not read yet: {}", c.getName(), e.getMessage());
     }
   }
 

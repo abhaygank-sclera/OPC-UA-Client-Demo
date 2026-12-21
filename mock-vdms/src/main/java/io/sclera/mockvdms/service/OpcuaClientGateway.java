@@ -39,7 +39,7 @@ public class OpcuaClientGateway {
       @Value("${vdms.client-url}") String clientUrl, @Value("${vdms.public-url}") String publicUrl) {
     SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
     factory.setConnectTimeout(5_000);
-    factory.setReadTimeout(60_000); // GET /api/vdms/folder reads the folder's values from the server
+    factory.setReadTimeout(60_000); // GET /api/vdms/device reads the device's values from the server
     this.http = RestClient.builder().baseUrl(clientUrl).requestFactory(factory).build();
     this.dataUrl = publicUrl.replaceAll("/+$", "") + "/api/opcua/data";
   }
@@ -76,14 +76,14 @@ public class OpcuaClientGateway {
         .retrieve().body(JsonNode.class);
   }
 
-  /** The folders with values of the server the client is on. */
-  public JsonNode folders() {
-    return http.get().uri("/api/vdms/folders").retrieve().body(JsonNode.class);
+  /** The devices of the server the client is on, with their parts, and the folders of values outside devices. */
+  public JsonNode devices() {
+    return http.get().uri("/api/vdms/devices").retrieve().body(JsonNode.class);
   }
 
-  /** One folder: its variables as points with node_info, and their current values. */
-  public JsonNode folder(String nodeId) {
-    return http.get().uri(b -> b.path("/api/vdms/folder").queryParam("nodeId", "{nodeId}").build(nodeId))
+  /** One device: each part with its own variables as points with node_info, and their current values. */
+  public JsonNode device(String nodeId) {
+    return http.get().uri(b -> b.path("/api/vdms/device").queryParam("nodeId", "{nodeId}").build(nodeId))
         .retrieve().body(JsonNode.class);
   }
 

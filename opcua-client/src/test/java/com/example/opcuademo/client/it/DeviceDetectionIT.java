@@ -98,12 +98,34 @@ class DeviceDetectionIT {
     JsonNode valve = get("/api/devices/" + encode(DI + "DeviceSet/DemoValve"), HttpStatus.OK);
     assertThat(valve.get("device").get("detectedReason").asText()).isEqualTo("child of DI DeviceSet");
 
-    // The folders VDMS onboards from: a device marker makes them DEVICE.
-    Map<String, String> folders = new HashMap<>();
-    get("/api/vdms/folders", HttpStatus.OK).get("folders")
-        .forEach(f -> folders.put(f.get("nodeId").asText(), f.get("category").asText() + " " + f.get("rule").asText()));
-    assertThat(folders).containsEntry(DI + "Utilities/Meter7", "DEVICE DEVICE_MARKER")
-        .containsEntry(DI + "DeviceSet/DemoPump/ParameterSet", "DEVICE DEVICE_MARKER");
+    // The devices VDMS onboards from: a device marker makes them DEVICE.
+    Map<String, String> listed = new HashMap<>();
+    get("/api/vdms/devices", HttpStatus.OK).get("devices")
+        .forEach(f -> listed.put(f.get("nodeId").asText(), f.get("category").asText() + " " + f.get("rule").asText()));
+    assertThat(listed).containsEntry(DI + "Utilities/Meter7", "DEVICE DEVICE_MARKER")
+        .containsEntry(DI + "DeviceSet/DemoPump", "DEVICE DEVICE_MARKER")
+        .doesNotContainKey(DI + "DeviceSet/DemoPump/ParameterSet");
+
+    // The pump is one part: its own variables, ParameterSet's included, and its nameplate.
+    JsonNode pumpParts = get("/api/vdms/device?nodeId=" + encode(DI + "DeviceSet/DemoPump"), HttpStatus.OK).get("parts");
+    assertThat(pumpParts).hasSize(1);
+    JsonNode pumpAsset = pumpParts.get(0).get("asset");
+    assertThat(pumpAsset.get("kind").asText()).isEqualTo("device");
+    assertThat(pumpAsset.get("nodeInfo").get("deviceInfo").get("manufacturer").textValue()).isEqualTo("Demo Pumps Inc.");
+    assertThat(pumpAsset.get("points")).anySatisfy(p -> assertThat(p.get("browsePath").asText()).endsWith("ParameterSet/Speed"));
+
+    // A configuration made from the ParameterSet folder before devices were listed: still one part, and it
+    // holds the pump's value but not its nameplate, so VDMS gets that of the pump above it.
+    JsonNode parameterSetParts =
+        get("/api/vdms/device?nodeId=" + encode(DI + "DeviceSet/DemoPump/ParameterSet"), HttpStatus.OK).get("parts");
+    assertThat(parameterSetParts).hasSize(1);
+    JsonNode parameterSet = parameterSetParts.get(0).get("asset");
+    assertThat(parameterSet.get("kind").asText()).isEqualTo("object");
+    JsonNode info = parameterSet.get("nodeInfo");
+    assertThat(info.get("deviceInfo").get("manufacturer").textValue()).isEqualTo("Demo Pumps Inc.");
+    assertThat(info.get("device").get("name").asText()).isEqualTo("DemoPump");
+    assertThat(info.get("device").get("type").asText()).isEqualTo("DemoPumpType");
+    assertThat(info.get("device").get("partOf").isNull()).isTrue();
   }
 
   private static Map<String, String> rules(JsonNode list) {

@@ -106,7 +106,7 @@ opcua:
     paths: []                      # e.g. ["Objects/Channel1/*"]
     types: []                      # e.g. ["PumpType", "nsu=http://example.com/plant/;i=1001"]
     # The rules that may find devices; leave one out to switch it off. Always tried in this order.
-    rules: [CONFIGURED, DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE, IDENTIFICATION, NAMEPLATE_PROPERTIES, VENDOR_TYPE, STRUCTURE]
+    rules: [CONFIGURED, DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE, IDENTIFICATION, NAMEPLATE_PROPERTIES, VENDOR_TYPE, REPEATED_LAYOUT, STRUCTURE]
 
   # Per-sensor handlers: the readings of the sensors a handler matches (browse-path globs and/or
   # NodeIds as /api/sensors shows them) are POSTed as JSON batches to another application over HTTP.

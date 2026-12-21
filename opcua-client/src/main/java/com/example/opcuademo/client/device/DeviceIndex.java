@@ -170,7 +170,10 @@ public final class DeviceIndex {
     }
     // Only devices found by a rule claim variables of the parts below them. Structure devices are
     // kept apart, so the result does not depend on the order in which variables are visited.
-    Map<String, Detection> detected = classifier.classify(byId, children, kinds);
+    Map<String, Detection> detected = new LinkedHashMap<>(classifier.classify(byId, children, kinds));
+    if (classifier.isEnabled(DeviceRule.REPEATED_LAYOUT)) {
+      detected.putAll(repeatedLayouts(byId, kinds, classifier, detected));
+    }
     Map<String, Detection> fallbacks = new HashMap<>();
 
     Map<String, List<Member>> members = new LinkedHashMap<>();
@@ -250,6 +253,123 @@ public final class DeviceIndex {
       return Optional.empty();
     }
     return Optional.of(new Owner(nearestPlain, walk.relativeName(nearestPlain.nodeId(), byId), true));
+  }
+
+  /**
+   * Rule REPEATED_LAYOUT, for servers that are only folders: an Object (a folder too) is a device when a
+   * sibling holds the same variables, at the same paths below it, at least {@link #MIN_REPEATED} of them;
+   * e.g. a gateway's {@code Channel1/Meter1} and {@code Channel1/Meter2} with the same tags. Only where no
+   * other rule found a device: at the Object, above it or below it. Groups (ParameterSet, DeviceSet),
+   * excluded Objects and what lies below a Variable never qualify. Layouts are compared along the first
+   * (shortest) path of each node, so an Organizes cycle does not repeat them.
+   */
+  static Map<String, Detection> repeatedLayouts(Map<String, NodeSummary> byId, ObjectKinds kinds,
+      DeviceClassifier classifier, Map<String, Detection> detected) {
+    Map<String, List<NodeSummary>> tree = new HashMap<>(); // children by their first parent
+    for (NodeSummary n : byId.values()) {
+      if (n.parentNodeId() != null) {
+        tree.computeIfAbsent(n.parentNodeId(), k -> new ArrayList<>()).add(n);
+      }
+    }
+    Layouts layouts = new Layouts(tree, kinds);
+    Set<String> aboveDetected = new HashSet<>(); // Objects with a rule-found device below them
+    for (String id : detected.keySet()) {
+      NodeSummary device = byId.get(id);
+      Set<String> seen = new HashSet<>();
+      for (NodeSummary p = device == null ? null : byId.get(device.parentNodeId());
+          p != null && seen.add(p.nodeId()); p = byId.get(p.parentNodeId())) {
+        aboveDetected.add(p.nodeId());
+      }
+    }
+
+    Map<String, Detection> found = new LinkedHashMap<>();
+    for (List<NodeSummary> siblings : tree.values()) {
+      Map<Integer, List<NodeSummary>> byLayout = new LinkedHashMap<>();
+      for (NodeSummary o : siblings) {
+        if (!"Object".equals(o.nodeClass()) || detected.containsKey(o.nodeId()) || aboveDetected.contains(o.nodeId())
+            || classifier.isContainer(o) || classifier.isEntryPoint(o, byId)) {
+          continue;
+        }
+        int layout = layouts.of(o);
+        if (layouts.variables(layout) >= MIN_REPEATED && !insideVariable(o, byId)
+            && !excludedOrInsideExcluded(o, byId, kinds) && deviceAbove(o, byId, detected) == null) {
+          byLayout.computeIfAbsent(layout, k -> new ArrayList<>()).add(o);
+        }
+      }
+      for (List<NodeSummary> same : byLayout.values()) {
+        if (same.size() < 2) {
+          continue;
+        }
+        for (NodeSummary o : same) {
+          NodeSummary other = same.get(same.get(0) == o ? 1 : 0);
+          found.put(o.nodeId(), new Detection(DeviceRule.REPEATED_LAYOUT, "the same "
+              + layouts.variables(layouts.of(o)) + " variables at the same paths as " + name(other)));
+        }
+      }
+    }
+    return found;
+  }
+
+  /** A layout needs at least this many variables: one alike variable says nothing. */
+  static final int MIN_REPEATED = 2;
+
+  /**
+   * The layout of an Object: the names of the Variables below it and of the Objects on the way, as a
+   * number; two Objects have the same number when they hold the same variables at the same relative paths.
+   * Excluded Objects, Methods and what lies below a Variable are left out.
+   */
+  private static final class Layouts {
+    private final Map<String, List<NodeSummary>> tree;
+    private final ObjectKinds kinds;
+    private final Map<String, Integer> byNode = new HashMap<>();
+    private final Map<String, Integer> ids = new HashMap<>();
+    private final List<Integer> variableCounts = new ArrayList<>();
+    private final Set<String> computing = new HashSet<>();
+
+    Layouts(Map<String, List<NodeSummary>> tree, ObjectKinds kinds) {
+      this.tree = tree;
+      this.kinds = kinds;
+      ids.put("", 0);
+      variableCounts.add(0);
+    }
+
+    int variables(int layout) {
+      return variableCounts.get(layout);
+    }
+
+    int of(NodeSummary object) {
+      Integer known = byNode.get(object.nodeId());
+      if (known != null) {
+        return known;
+      }
+      if (!computing.add(object.nodeId())) {
+        return 0; // a cycle along first parents; cannot happen with paths, guarded anyway
+      }
+      List<String> entries = new ArrayList<>();
+      int count = 0;
+      for (NodeSummary child : tree.getOrDefault(object.nodeId(), List.of())) {
+        if ("Variable".equals(child.nodeClass())) {
+          entries.add("v:" + name(child));
+          count++;
+        } else if ("Object".equals(child.nodeClass()) && !kinds.isExcluded(child)) {
+          int layout = of(child);
+          if (variables(layout) > 0) {
+            entries.add("o:" + name(child) + "{" + layout + "}");
+            count += variables(layout);
+          }
+        }
+      }
+      entries.sort(Comparator.naturalOrder());
+      String key = String.join("|", entries);
+      int counted = count;
+      int layout = ids.computeIfAbsent(key, k -> {
+        variableCounts.add(counted);
+        return variableCounts.size() - 1;
+      });
+      computing.remove(object.nodeId());
+      byNode.put(object.nodeId(), layout);
+      return layout;
+    }
   }
 
   /** The nearest device above a device, over all its parents; null when there is none. */

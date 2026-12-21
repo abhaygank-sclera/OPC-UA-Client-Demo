@@ -6,6 +6,7 @@ import com.example.opcuademo.client.device.DeviceClassifier;
 import com.example.opcuademo.client.device.DeviceService;
 import com.example.opcuademo.client.device.DeviceService.DeviceDetails;
 import com.example.opcuademo.client.device.DeviceService.DeviceRef;
+import com.example.opcuademo.client.device.DeviceService.DeviceSummary;
 import com.example.opcuademo.client.device.DeviceService.DeviceVariable;
 import com.example.opcuademo.client.discovery.NodeRegistry;
 import com.example.opcuademo.client.discovery.SensorRegistry;
@@ -83,18 +84,38 @@ public class VdmsOnboarding {
       String nodeId, String namespaceUri, String browsePath, String name, String displayName,
       String dataType, String unit, Map<String, Object> nodeInfo) {}
 
+  /**
+   * What is known about the device of a folder VDMS onboards.
+   *
+   * @param known false when the devices could not be worked out; VDMS then asks again later
+   * @param self whether the folder itself is a device
+   * @param nodeId the device to describe: the folder, or the one above it; null when there is none
+   * @param partOf the name of the larger device it is a part of, or null
+   */
+  record FolderDevice(boolean known, boolean self, String nodeId, String partOf) {
+    static final FolderDevice NOT_KNOWN = new FolderDevice(false, false, null, null);
+  }
+
   private static final class Group {
     final String nodeId;
     /** The device of the points, or the folder VDMS onboards: their browse paths are taken below it. */
     final DeviceRef device;
     /** device, parent (the parent node of points outside devices), or object (a folder VDMS onboards that is not a device) */
     final String kind;
+    /** Only for a folder VDMS onboards: the device it holds the values of. */
+    final FolderDevice folderDevice;
     final List<SensorDefinition> sensors = new ArrayList<>();
 
-    Group(String nodeId, DeviceRef device, String kind) {
+    Group(String nodeId, DeviceRef device, String kind, FolderDevice folderDevice) {
       this.nodeId = nodeId;
       this.device = device;
       this.kind = kind;
+      this.folderDevice = folderDevice;
+    }
+
+    /** The device whose nameplate goes into the {@code node_info}, or null. */
+    String describedDevice() {
+      return folderDevice != null ? folderDevice.nodeId() : "device".equals(kind) ? device.nodeId() : null;
     }
   }
 
@@ -124,7 +145,8 @@ public class VdmsOnboarding {
     for (SensorDefinition sensor : sensors.all()) {
       DeviceRef device = deviceOf.get(sensor.nodeId());
       String assetId = device != null ? device.nodeId() : parentOf(sensor);
-      groups.computeIfAbsent(assetId, id -> new Group(id, device, device != null ? "device" : "parent")).sensors.add(sensor);
+      groups.computeIfAbsent(assetId, id -> new Group(id, device, device != null ? "device" : "parent", null))
+          .sensors.add(sensor);
     }
     List<Asset> assets = new ArrayList<>(groups.size());
     int points = 0;
@@ -142,12 +164,17 @@ public class VdmsOnboarding {
    * One folder VDMS onboards: an Object with the given variables (those directly under it), each
    * with its full browse path (one that passes through the Object, when it has several).
    *
-   * @param device whether device detection found the Object: kind {@code device}, with its nameplate
-   *     in {@code deviceInfo}; else kind {@code object}
+   * <p>The {@code node_info} describes the device the folder holds the values of, which may be the one
+   * above it: its nameplate in {@code deviceInfo}, and in {@code device} its name, type, path, asset id
+   * and the larger device it is part of. {@code device} is null when there is none, and missing when it
+   * could not be worked out or read.
+   *
+   * @param device the folder's device; the kind is {@code device} only when it is the folder itself, else
+   *     {@code object}
    */
-  public Asset assetFor(NodeSummary object, boolean device, List<SensorDefinition> variables) {
+  Asset assetFor(NodeSummary object, FolderDevice device, List<SensorDefinition> variables) {
     Group group = new Group(object.nodeId(), new DeviceRef(object.nodeId(), object.displayName(), object.path()),
-        device ? "device" : "object");
+        device.self() ? "device" : "object", device);
     group.sensors.addAll(variables);
     return asset(group);
   }
@@ -179,10 +206,19 @@ public class VdmsOnboarding {
     info.put("identifierType", node == null ? null : node.identifierType());
     info.put("typeDefinition", node == null ? null : node.typeDefinitionId());
     info.put("eventNotifier", node == null ? null : eventNotifier(node.eventNotifier()));
-    if ("device".equals(group.kind)) {
-      Map<String, Object> deviceInfo = deviceInfo(group.device.nodeId());
+    String described = group.describedDevice();
+    DeviceDetails details = described == null ? null : details(described);
+    if (details != null) {
+      Map<String, Object> deviceInfo = deviceInfo(details);
       if (!deviceInfo.isEmpty()) {
         info.put("deviceInfo", deviceInfo);
+      }
+    }
+    if (group.folderDevice != null && group.folderDevice.known()) {
+      if (described == null) {
+        info.put("device", null);
+      } else if (details != null && details.readError() == null) {
+        info.put("device", device(details, group.folderDevice.partOf()));
       }
     }
 
@@ -194,22 +230,48 @@ public class VdmsOnboarding {
         group.kind, info, points);
   }
 
-  private Map<String, Object> deviceInfo(String deviceNodeId) {
-    Map<String, Object> info = new LinkedHashMap<>();
-    DeviceDetails details;
+  /** The device with its properties read fresh, or null when that failed. */
+  private DeviceDetails details(String deviceNodeId) {
     try {
-      details = devices.details(deviceNodeId);
+      return devices.details(deviceNodeId);
     } catch (RuntimeException e) {
       log.debug("Nameplate of {} not read: {}", deviceNodeId, e.toString());
-      return info;
+      return null;
     }
+  }
+
+  private static Map<String, Object> deviceInfo(DeviceDetails details) {
+    Map<String, Object> info = new LinkedHashMap<>();
     for (DeviceVariable property : details.properties()) {
-      String key = DEVICE_INFO.get(property.name().substring(property.name().lastIndexOf('/') + 1));
+      String key = DEVICE_INFO.get(propertyName(property));
       if (key != null && property.value() != null && property.value().value() != null) {
         info.putIfAbsent(key, property.value().value());
       }
     }
     return info;
+  }
+
+  /** What the page shows of a folder's device beside the edge schema's {@code deviceInfo}. */
+  private static Map<String, Object> device(DeviceDetails details, String partOf) {
+    DeviceSummary summary = details.device();
+    Map<String, Object> device = new LinkedHashMap<>();
+    device.put("name", nameOf(summary));
+    device.put("type", summary.typeDefinition());
+    device.put("path", summary.path());
+    device.put("partOf", partOf);
+    device.put("assetId", details.properties().stream()
+        .filter(p -> "AssetId".equals(propertyName(p)) && p.value() != null && p.value().value() != null)
+        .map(p -> p.value().value()).findFirst().orElse(null));
+    return device;
+  }
+
+  static String nameOf(DeviceSummary device) {
+    return device.displayName() == null || device.displayName().isBlank() ? device.name() : device.displayName();
+  }
+
+  /** {@code SerialNumber} for {@code Identification/SerialNumber}. */
+  private static String propertyName(DeviceVariable property) {
+    return property.name().substring(property.name().lastIndexOf('/') + 1);
   }
 
   static Point point(SensorDefinition s, DeviceRef device) {

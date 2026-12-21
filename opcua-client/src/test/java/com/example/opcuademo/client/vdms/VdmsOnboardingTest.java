@@ -9,6 +9,7 @@ import com.example.opcuademo.client.connection.OpcUaConnectionManager;
 import com.example.opcuademo.client.device.DeviceService;
 import com.example.opcuademo.client.device.DeviceService.DeviceDetails;
 import com.example.opcuademo.client.device.DeviceService.DeviceRef;
+import com.example.opcuademo.client.device.DeviceService.DeviceSummary;
 import com.example.opcuademo.client.device.DeviceService.DeviceVariable;
 import com.example.opcuademo.client.discovery.NodeRegistry;
 import com.example.opcuademo.client.discovery.SensorRegistry;
@@ -21,11 +22,13 @@ import com.example.opcuademo.client.model.SensorDefinition;
 import com.example.opcuademo.client.model.ValueKind;
 import com.example.opcuademo.client.vdms.VdmsOnboarding.Asset;
 import com.example.opcuademo.client.vdms.VdmsOnboarding.Assets;
+import com.example.opcuademo.client.vdms.VdmsOnboarding.FolderDevice;
 import com.example.opcuademo.client.vdms.VdmsOnboarding.Point;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 
 /** The onboarding data VDMS stores: grouping into assets and the conversions to the schema's forms. */
@@ -86,7 +89,8 @@ class VdmsOnboardingTest {
     assertThat(device.nodeInfo()).containsEntry("browseName", "Chiller").containsEntry("eventNotifier", true)
         .containsEntry("description", "about Chiller").containsEntry("typeDefinition", "i=58")
         .containsEntry("identifierType", "String")
-        .containsEntry("deviceInfo", Map.of("manufacturer", "AirWorks", "serialNumber", "AW-1"));
+        .containsEntry("deviceInfo", Map.of("manufacturer", "AirWorks", "serialNumber", "AW-1"))
+        .as("only a folder VDMS onboards has it").doesNotContainKey("device");
     assertThat(device.points()).extracting(Point::nodeId).containsExactly(inDevice.nodeId());
 
     Asset folder = result.assets().get(1);
@@ -94,6 +98,54 @@ class VdmsOnboardingTest {
     assertThat(folder.nodeId()).isEqualTo(NS + "Plant");
     assertThat(folder.nodeInfo()).containsEntry("eventNotifier", false).doesNotContainKey("deviceInfo");
     assertThat(folder.points()).extracting(Point::browsePath).containsExactly("Objects/Plant/Pressure");
+  }
+
+  private static Asset folder(FolderDevice device, DeviceDetails details) {
+    NodeSummary parameterSet = node("Chiller/ParameterSet", "3:ParameterSet", "Object",
+        "Objects/DeviceSet/Chiller/ParameterSet", NS + "Chiller", List.of());
+    NodeRegistry nodes = mock(NodeRegistry.class);
+    when(nodes.get(parameterSet.nodeId())).thenReturn(Optional.of(parameterSet));
+    DeviceService devices = mock(DeviceService.class);
+    when(devices.details(NS + "Chiller")).thenReturn(details);
+    return new VdmsOnboarding(mock(SensorRegistry.class), nodes, devices, mock(OpcUaConnectionManager.class))
+        .assetFor(parameterSet, device,
+            List.of(sensor("Chiller/ParameterSet/Temp", "Objects/DeviceSet/Chiller/ParameterSet/Temp")));
+  }
+
+  private static DeviceDetails chiller(String readError, DeviceVariable... properties) {
+    return new DeviceDetails(new DeviceSummary(NS + "Chiller", "Chiller", "Chiller-1", "Objects/DeviceSet/Chiller",
+        "ChillerType", "ENTRY_POINT", "child of DI DeviceSet", NS + "Plant", 3, 1, 0, 0),
+        List.of(), List.of(properties), List.of(), List.of(), Instant.now(), readError);
+  }
+
+  @Test
+  void aSubfolderIsDescribedByTheDeviceAboveIt() {
+    Asset asset = folder(new FolderDevice(true, false, NS + "Chiller", "Plant 1"),
+        chiller(null, property("Identification/SerialNumber", "AW-1"), property("AssetId", "A-1")));
+
+    assertThat(asset.kind()).as("the folder itself is no device").isEqualTo("object");
+    assertThat(asset.browsePath()).isEqualTo("Objects/DeviceSet/Chiller/ParameterSet");
+    assertThat(asset.nodeInfo()).containsEntry("deviceInfo", Map.of("serialNumber", "AW-1"));
+    assertThat(asset.nodeInfo().get("device")).isEqualTo(Map.of("name", "Chiller-1", "type", "ChillerType",
+        "path", "Objects/DeviceSet/Chiller", "partOf", "Plant 1", "assetId", "A-1"));
+  }
+
+  @Test
+  void aPartWithoutANameplateOnlyNamesTheLargerDevice() {
+    Asset asset = folder(new FolderDevice(true, false, NS + "Chiller", "Plant 1"), chiller(null));
+
+    assertThat(asset.nodeInfo()).as("nothing is taken from Plant 1").doesNotContainKey("deviceInfo");
+    assertThat(asset.nodeInfo().get("device")).asInstanceOf(InstanceOfAssertFactories.MAP)
+        .containsEntry("partOf", "Plant 1").containsEntry("assetId", null);
+  }
+
+  @Test
+  void aFolderWithoutADeviceSaysSoAndAnUnknownOneIsLeftOut() {
+    assertThat(folder(new FolderDevice(true, false, null, null), null).nodeInfo())
+        .containsEntry("device", null).doesNotContainKey("deviceInfo");
+    assertThat(folder(FolderDevice.NOT_KNOWN, null).nodeInfo()).doesNotContainKey("device");
+    assertThat(folder(new FolderDevice(true, false, NS + "Chiller", null), chiller("not connected")).nodeInfo())
+        .as("its nameplate could not be read").doesNotContainKey("device");
   }
 
   @Test

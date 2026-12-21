@@ -126,18 +126,26 @@ client discovers everything but monitors only the variables someone asked for: t
 VDMS, and a device open on the Devices page. The mock VDMS ([mock-vdms/README.md](mock-vdms/README.md),
 http://127.0.0.1:9090) is the page for it:
 
-* **A configuration is one folder** of the server the client is connected to: an Object with
-  variables directly under it (properties included; variables below a variable, such as EURange,
-  are not), however deep it is. The form's server is read from the client; "Connect & find
-  folders" reconnects the client only when the security or the user differ.
-* **The folder list is sorted:** folders of devices first, then those the server says nothing about.
-  Test data, memory buffers and nameplates are in a closed group, with the reason; "Show as device"
-  and "Hide" overrule that for good.
-* **Onboard variables:** the folder's variables with current value, unit, EU range, data type and
-  access. The chosen ones become active `opcua_asset_attributes`; VDMS pushes them, and the client
-  adds just those MonitoredItems to its one subscription and sends their readings to VDMS.
-* **Dials** show the values VDMS stored; a click shows the metadata, writes a writable variable
-  through the client (`POST /api/vdms/write`) or removes it from onboarding (its item is deleted).
+* **A configuration is one device** of the server the client is connected to, with all its parts:
+  `Boiler #1` with `CCX001`, `FCX001`, `DrumX001/LIX001`, `PipeX001/FTX001`, … (the devices of
+  section 4: the outermost one, and every device below it as a part). Each part is an
+  `opcua_asset` with its own variables. Folders of values that belong to no device are listed on
+  their own. The form's server is read from the client; "Connect & find devices" reconnects the
+  client only when the security or the user differ.
+* **The device list is sorted:** devices first, then those the server says nothing about. Test data,
+  memory buffers and nameplates are in a closed group, with the reason; "Show as device" and "Hide"
+  overrule that for good.
+* **Onboard variables:** the device's variables, grouped by part, with current value, unit, EU
+  range, data type and access. The chosen ones become active `opcua_asset_attributes`; VDMS pushes
+  them, and the client adds just those MonitoredItems to its one subscription and sends their
+  readings to VDMS.
+* **Dials** show the values VDMS stored, each labelled with its part (`LIX001`, then the variable,
+  `Output`). A click opens that part only: its device details in columns (type, part of,
+  manufacturer, model, serial number, as far as the server gives them) and each of its onboarded
+  variables with its live value. A variable there shows its metadata, writes a writable one through
+  the client (`POST /api/vdms/write`) or removes it from onboarding (its item is deleted).
+* Configurations made from a folder before devices were listed keep working: the folder is their
+  only part.
 * Every configuration on the client's server is served at once, over its one session; one on
   another server is Offline until the client is back there.
 
@@ -462,6 +470,7 @@ modelling give markers. `GET /api/devices` and the Devices page (`DeviceClassifi
 | `IDENTIFICATION` | has an `Identification` group holding properties | – |
 | `NAMEPLATE_PROPERTIES` | has properties with nameplate names (Manufacturer, SerialNumber, AssetId, …) | – |
 | `VENDOR_TYPE` | has a type from a vendor namespace and owns variables, or has devices among its parts (HasComponent), like a boiler made of controllers | MyDevice (`MyDeviceType`) |
+| `REPEATED_LAYOUT` | holds the same variables, at the same paths, as a sibling (at least 2), where no rule above found a device: a gateway's `Channel1/Meter1` and `Meter2` with the same tags | – |
 | `STRUCTURE` | is the nearest Object above variables that no device above claims, not a folder | Pump1 |
 
 1. A node below a Variable is metadata of that variable (EngineeringUnits, EURange, TrueState,
@@ -575,7 +584,7 @@ opcua:
     exclude-paths: [Objects/ServerControl]  # Objects that are never devices, with everything below them
     paths: []                      # rule CONFIGURED: device paths, folders allowed, e.g. ["Objects/Channel1/*"]
     types: []                      # rule CONFIGURED: device types with subtypes, e.g. ["PumpType"]
-    rules: [CONFIGURED, DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE, IDENTIFICATION, NAMEPLATE_PROPERTIES, VENDOR_TYPE, STRUCTURE]
+    rules: [CONFIGURED, DI_TYPE, ENTRY_POINT, NAMEPLATE_INTERFACE, IDENTIFICATION, NAMEPLATE_PROPERTIES, VENDOR_TYPE, REPEATED_LAYOUT, STRUCTURE]
 ```
 
 All properties are validated at startup (`@Validated` records). An invalid combination, such as
@@ -814,11 +823,11 @@ All JSON. NodeIds in paths must be **URL-encoded**
 | DELETE | `/api/certificates/rejected/{thumbprint}` | delete a rejected certificate (the next attempt to that server rejects it again) |
 | GET | `/api/stream` | SSE: `snapshot`, `reading`, `connection` (also after every failed connection attempt), `sensors` (only when the set changed: `added`, `removed`, `changed`, `trigger`), `log`, `keepalive` (every 15 s) |
 | GET | `/api/handlers` | the per-sensor handlers (section 12): target, header names, matched sensors, sent, dropped, buffered, failed attempts, last success and error |
-| POST | `/api/vdms/connection` | VDMS has the client serve one of its configurations (`opcua_configuration`: one folder of a server): `configurationId`, `vdmsId`, `endpointUrl`, `securityPolicyUri`, `messageSecurityMode`, `userTokenType` (Anonymous or UserName), `username`, `password`, `dataUrl`. Several configurations are served at once over the one connection. Connects only when the client is not connected to that server; a push never changes the session's security or sign-in. Held in memory only |
+| POST | `/api/vdms/connection` | VDMS has the client serve one of its configurations (`opcua_configuration`: one device of a server, with its parts): `configurationId`, `vdmsId`, `endpointUrl`, `securityPolicyUri`, `messageSecurityMode`, `userTokenType` (Anonymous or UserName), `username`, `password`, `dataUrl`. Several configurations are served at once over the one connection. Connects only when the client is not connected to that server; a push never changes the session's security or sign-in. Held in memory only |
 | GET | `/api/vdms/connection` | health for VDMS's `is_connected`: the session state and the configurations served (none after a restart: VDMS pushes again), each with `onServer`, `activePoints` and its handler's counters |
 | DELETE | `/api/vdms/connection?configurationId=` | stop serving the configuration (all of them without the parameter): its handler and claim go; the connection stays. An unknown configuration counts as success |
-| GET | `/api/vdms/folders` | the folders VDMS can onboard: every Object with Variables directly under it (properties included), with `path`, `displayName`, `typeDefinition`, `device`, the number of variables and up to 4 names; and whether it holds the values of a device: `category` (`DEVICE`, `SYSTEM`, `METADATA` or `UNKNOWN`) with `rule`, `reason` and `evidence` (docs/DEVICE-DETECTION.md, section 8). `discoveredAt` is null until the first discovery run ends |
-| GET | `/api/vdms/folder?nodeId=` | one folder as an asset with its variables as points (`nodeId`, `namespaceUri`, `browsePath` (the full path, through the folder), `name`, `dataType`, `unit`, `node_info` with AccessLevel as a number, `stateLabels` such as `{"true": "Running"}`, `definition`, and `nameplate: true` for a property that only describes the device) and their current `values`. 404 for an unknown node, 400 for one that is not a folder |
+| GET | `/api/vdms/devices` | what VDMS can onboard: every device with no device above it, with `parts` (itself included), the number of `variables` of all its parts, up to 4 `names` (of its parts, or of its variables when it has no other part), `path`, `displayName`, `typeDefinition`, `detectedBy`; and the folders of values that belong to no device (`device: false`). Each with whether it holds the values of a device: `category` (`DEVICE`, `SYSTEM`, `METADATA` or `UNKNOWN`) with `rule`, `reason` and `evidence`, from its folders (docs/DEVICE-DETECTION.md, section 8). Empty until the first discovery run ends |
+| GET | `/api/vdms/device?nodeId=` | one device with its parts, the device first: each part as an asset with its own variables as points (`nodeId`, `namespaceUri`, `browsePath` (the full path, through the part), `name`, `dataType`, `unit`, `node_info` with AccessLevel as a number, `stateLabels` such as `{"true": "Running"}`, `definition`, and `nameplate: true` for a property that only describes the device), `parentNodeId` (the part it is in, null for the device), and the current `values` of all of them. A part's `node_info` describes it as a device: the nameplate as `deviceInfo`, and `device` with `name`, `type`, `path`, `partOf` and `assetId` (null without a device, missing when it could not be worked out). An Object that is no device is one part with the Variables directly under it (a configuration made from a folder). 404 for an unknown node, 400 for one that is not an Object or holds no variables |
 | GET | `/api/vdms/assets` | onboarding data for the whole server: assets (devices, or the parent node of points without one) with their points, each with `nodeId`, `namespaceUri`, `browsePath`, `name` and the edge schema's `node_info` (AccessLevel as a number, EventNotifier as a Boolean, BrowseName without the namespace index, the device nameplate as `deviceInfo`) |
 | PUT | `/api/vdms/points` | one configuration's active points: `{"configurationId": "...", "nodeIds": [...]}`. Their readings, and only theirs, are POSTed to its `dataUrl` by a handler named `vdms:<configurationId>` with headers `X-Configuration-Id` and `X-Vdms-Id` (batches as in section 12; the current values first). The points are claimed (owner `vdms:<configurationId>`), so they are monitored in `claimed` mode, while the client is on the configuration's server. Answers `accepted`, `unknown` and `notMonitored` (NodeId → StatusCode). 409 if the configuration is not served |
 | POST | `/api/vdms/write` | `{"configurationId", "nodeId", "value"}`: write an active point of that configuration. The value (text or JSON scalar) is converted to the variable's built-in type (Boolean, integers, Float, Double, String, DateTime, LocalizedText; arrays are refused). Answers `{nodeId, dataType, value, statusCode, good}`: `good=false` with the server's StatusCode, e.g. `Bad_NotWritable`. 409 if not served, 400 for a point that is not active or a value that does not fit |
@@ -1113,7 +1122,10 @@ the demo server).
   * `DeviceDetectionIT` (demo server with `demo.di-devices=true`): DemoPump found by `DI_TYPE`
     once the type tree is read, DemoValve by `ENTRY_POINT`, Meter7 by `NAMEPLATE_INTERFACE`,
     AHU1 still by `STRUCTURE`; the pump's nameplate property is marked and its
-    `ParameterSet/Speed` read.
+    `ParameterSet/Speed` read. For VDMS, DemoPump and Meter7 are listed as `DEVICE`, and DemoPump
+    is read as one part with its ParameterSet value and its nameplate; its `ParameterSet` folder,
+    as a configuration made before devices were listed, still reads as one part with the pump's
+    nameplate.
   * `ConnectionSwitchIT` (two demo servers): through the REST API of the Connect dialog the client
     lists the endpoints of server B, switches from A to B with user name and password, monitors
     B's extra sensor, disconnects without reconnecting by itself, and returns to the configured A.

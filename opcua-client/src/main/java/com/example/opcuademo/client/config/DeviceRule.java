@@ -22,6 +22,12 @@ public enum DeviceRule {
    * its parts (HasComponent): an assembly, the parent of those devices.
    */
   VENDOR_TYPE,
+  /**
+   * For servers that are only folders: an Object or folder that holds the same variables as a sibling,
+   * at the same paths below it (a gateway's {@code Device1} and {@code Device2} with the same tags).
+   * Only where no rule above found a device, at it, above it or below it.
+   */
+  REPEATED_LAYOUT,
   /** Fallback for variables no device claims: the nearest Object above them that is not a folder. */
   STRUCTURE
 }

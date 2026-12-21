@@ -47,7 +47,7 @@ public final class FolderClassifier {
     EXCLUDED,
     /** Every variable is a nameplate Property: METADATA. */
     NAMEPLATE_ONLY,
-    /** Its device, or one above it, carries a device marker (any device rule but VENDOR_TYPE and STRUCTURE): DEVICE. */
+    /** Its device, or one above it, carries a device marker (any rule but VENDOR_TYPE, REPEATED_LAYOUT, STRUCTURE): DEVICE. */
     DEVICE_MARKER,
     /** Every data variable is named as an OPC UA data type: SYSTEM. */
     DATA_TYPE_NAMES,
@@ -67,7 +67,7 @@ public final class FolderClassifier {
 
   /** The device rules that stand for a marker in the server's model or for the operator's own configuration. */
   private static final Set<DeviceRule> MARKERS =
-      EnumSet.complementOf(EnumSet.of(DeviceRule.VENDOR_TYPE, DeviceRule.STRUCTURE));
+      EnumSet.complementOf(EnumSet.of(DeviceRule.VENDOR_TYPE, DeviceRule.REPEATED_LAYOUT, DeviceRule.STRUCTURE));
 
   /** Fewer data variables than this say nothing about how a folder names them. */
   static final int MIN_NAMED_ALIKE = 3;

@@ -119,6 +119,8 @@ Discovery records every node, Objects included, in the node inventory (`discover
 | `is_active` | Operator | ➖ | – | – |
 | `timestamp` | Edge | ➖ | – | – |
 
+A VDMS configuration covers one device with all its parts (`GET /api/vdms/device`): each part is an `opcua_asset` of its own, and `parentNodeId` names the part it is in. The schema has no column for that link; the mock VDMS adds `parent_asset_id` (nullable, the device itself has none).
+
 ### `opcua_asset.node_info` (JSON, an Object node)
 
 | Key | Status | In the client | If missing: when and how |
@@ -131,7 +133,7 @@ Discovery records every node, Objects included, in the node inventory (`discover
 | `typeDefinition` | ✅ | `NodeSummary.typeDefinitionId` (expanded; namespace 0 types come out as `i=58`) | – |
 | `eventNotifier` | ✅ | `NodeSummary.eventNotifier`, as flag names, e.g. `[SubscribeToEvents]` | The schema's Boolean is `true` when the list contains `SubscribeToEvents`. |
 | `publishingIntervalMs` | ❌ | One subscription, one interval | Run: needs one subscription per distinct interval. |
-| `deviceInfo.manufacturer`, `model`, `serialNumber`, `softwareRevision`, `hardwareRevision` | ✅ | Opening a device reads all its properties fresh, nameplate included (`GET /api/devices/{id}`) | Present only when the server models them, as with DI. |
+| `deviceInfo.manufacturer`, `model`, `serialNumber`, `softwareRevision`, `hardwareRevision` | ✅ | Opening a device reads all its properties fresh, nameplate included (`GET /api/devices/{id}`). Each part of a device VDMS onboards gets its own; a folder onboarded on its own gets those of its device, also when that is the device above it (`ParameterSet`); beside it, outside the schema, `device` has the device's name, type, path, asset id and the larger device it is part of | Present only when the server models them, as with DI. |
 
 ## Layer 3: `opcua_asset_attributes` (one monitored point)
 
@@ -140,7 +142,7 @@ Variables chosen for monitoring are kept as `SensorDefinition` (`model/SensorDef
 | Column | Source | Status | In the client | If missing: when and how |
 |---|---|---|---|---|
 | `id` | Edge | ➖ | – | – |
-| `opcua_asset_id` | Edge | ➖ | – | The client's own device grouping (`DeviceService`) can suggest the parent asset. |
+| `opcua_asset_id` | Edge | ➖ | – | `GET /api/vdms/device` lists each variable under the part it belongs to (its nearest device, `DeviceService`), so VDMS links it to that part's asset. |
 | `node_key` | Edge | ➖ | – | Edge computes SHA-256(namespace_uri + browse_path + attribute_id). |
 | `namespace_uri` | OPC UA | ✅ | The URI part of `SensorDefinition.nodeId` | – |
 | `browse_path` | OPC UA | ✅ | `SensorDefinition.paths` (all paths; the first is the shortest) | Structural gap 5. |

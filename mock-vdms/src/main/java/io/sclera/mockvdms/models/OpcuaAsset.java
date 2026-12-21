@@ -15,7 +15,8 @@ import java.math.BigInteger;
  * of points that belong to no device).
  *
  * <p>Change from the reference: {@code node_id} (the client's {@code nsu=} NodeId) is stored, and
- * {@code node_key} is SHA-256 of it.
+ * {@code node_key} is SHA-256 of it. A configuration is one device with its parts, one
+ * asset each: {@code parent_asset_id} links a part to the asset it is a part of (null for the device).
  */
 @Entity
 @Table(name = "opcua_asset",
@@ -41,6 +42,10 @@ public class OpcuaAsset {
 
   @Column(length = 1024, nullable = false)
   private String browse_path;
+
+  /** The asset this one is a part of; null for the configuration's device. Not in the edge schema. */
+  @Column(length = 36)
+  private String parent_asset_id;
 
   private String cached_node_id;
 
@@ -72,6 +77,8 @@ public class OpcuaAsset {
   public void setNamespace_uri(String namespace_uri) { this.namespace_uri = namespace_uri; }
   public String getBrowse_path() { return browse_path; }
   public void setBrowse_path(String browse_path) { this.browse_path = browse_path; }
+  public String getParent_asset_id() { return parent_asset_id; }
+  public void setParent_asset_id(String parent_asset_id) { this.parent_asset_id = parent_asset_id; }
   public String getCached_node_id() { return cached_node_id; }
   public void setCached_node_id(String cached_node_id) { this.cached_node_id = cached_node_id; }
   public String getName() { return name; }

@@ -280,6 +280,64 @@ class DeviceClassifierTest {
     assertThat(all.get("Tool")).isEmpty();
   }
 
+  private void meter(String id, String parent, String... tags) {
+    folder(id, parent);
+    for (String tag : tags) {
+      String[] path = tag.split("/");
+      String at = id;
+      for (int i = 0; i < path.length - 1; i++) {
+        String sub = at + "/" + path[i];
+        if (nodes.stream().noneMatch(n -> n.nodeId().equals(sub))) {
+          folder(sub, at);
+        }
+        at = sub;
+      }
+      variable(at + "/" + path[path.length - 1], at);
+    }
+  }
+
+  /** A gateway that shows every device as a folder of tags: nothing in the model, only the repeated layout. */
+  @Test
+  void foldersWithTheSameVariablesAsASiblingAreDevicesWhereNoOtherRuleFoundOne() {
+    folder("Channel1", OBJECTS);
+    meter("Channel1/Meter1", "Channel1", "Voltage", "Current", "Status/Alarm");
+    meter("Channel1/Meter2", "Channel1", "Current", "Voltage", "Status/Alarm"); // the order does not matter
+    meter("Channel1/Meter3", "Channel1", "Voltage", "Current"); // a layout of its own
+    meter("Channel1/Lamp1", "Channel1", "On"); // one variable alike says nothing
+    meter("Channel1/Lamp2", "Channel1", "On");
+    meter("Channel2", OBJECTS, "Voltage", "Current", "Status/Alarm"); // same layout, but not a sibling of the meters
+
+    DeviceIndex index = build();
+
+    assertThat(rules(index)).containsOnlyKeys("Channel1/Meter1", "Channel1/Meter2")
+        .containsValue("REPEATED_LAYOUT");
+    assertThat(index.get("Channel1/Meter1").orElseThrow().detection().reason())
+        .isEqualTo("the same 3 variables at the same paths as Meter2");
+    assertThat(members(index.get("Channel1/Meter2").orElseThrow())).containsOnlyKeys("Voltage", "Current", "Status/Alarm");
+    assertThat(index.get("Channel1/Meter2").orElseThrow().parentDeviceId()).isNull();
+
+    assertThat(build(EnumSet.complementOf(EnumSet.of(DeviceRule.REPEATED_LAYOUT)), List.of()).devices())
+        .as("switched off").isEmpty();
+  }
+
+  @Test
+  void aRepeatedLayoutNeverOverridesAnotherRuleAboveOrBelowIt() {
+    object("DeviceSet", OBJECTS);
+    object("Chiller", "DeviceSet");
+    meter("Chiller/PumpA", "Chiller", "Speed", "Pressure"); // parts of the chiller, which claims them
+    meter("Chiller/PumpB", "Chiller", "Speed", "Pressure");
+    String vendor = "nsu=urn:vendor;i=";
+    for (String kind : List.of("Static", "Dynamic")) { // test data: typed sets inside alike folders
+      folder("Data/" + kind, OBJECTS);
+      typed("Data/" + kind + "/Scalar", "ScalarValueObjectType", vendor + 1, "Data/" + kind);
+      variable("Data/" + kind + "/Scalar/Int32Value", "Data/" + kind + "/Scalar");
+      variable("Data/" + kind + "/Scalar/DoubleValue", "Data/" + kind + "/Scalar");
+    }
+
+    assertThat(rules(build())).doesNotContainValue("REPEATED_LAYOUT")
+        .containsEntry("Chiller", "ENTRY_POINT").containsEntry("Data/Static/Scalar", "VENDOR_TYPE");
+  }
+
   @Test
   void theDemoServerLayoutGivesTheSameDevicesAsTheStructureRule() {
     folder("BACnet", OBJECTS);

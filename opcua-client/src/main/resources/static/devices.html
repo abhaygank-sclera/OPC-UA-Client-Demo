@@ -182,8 +182,10 @@
     to see its properties, its own values and its parts. Devices are found by OPC UA markers first: a DI device type, a
     child of DeviceSet or Machines, a nameplate interface, an Identification group, nameplate properties or a vendor type
     (<span class="mono">opcua.devices.rules</span>); the tag on each device says which one, hover it for the details.
-    Variables no device claims belong to the nearest Object above them that is not a folder
-    (<span class="tag rule">STRUCTURE</span>). Folders, alarms, state machines and excluded paths are never devices.
+    Where none of them finds a device, an Object or folder with the same variables as a sibling is one
+    (<span class="tag rule">REPEATED_LAYOUT</span>, a gateway's alike devices). Variables still unclaimed belong to the
+    nearest Object above them that is not a folder (<span class="tag rule">STRUCTURE</span>). Alarms, state machines
+    and excluded paths are never devices, and other folders only through those two rules or a configured path.
   </p>
   <p>
     Ring of a value:

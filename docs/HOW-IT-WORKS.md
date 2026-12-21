@@ -686,17 +686,32 @@ No code change is needed:
   value) makes discovery record events, alarms and state machines again; the Server object, Types
   and Views stay skipped either way.
 
-### 6.8 Folders for VDMS
+### 6.8 Devices for VDMS
 
-`GET /api/vdms/folders` lists every Object with Variables directly under it. Device detection is too
-generous to sort that list (rule 6 takes test data for devices), so `FolderClassifier` gives each
-folder a `category` with `rule`, `reason` and `evidence`: `DEVICE`, `SYSTEM` (test data, memory, alarms),
-`METADATA` (a nameplate) or `UNKNOWN`. The rules are in
+A VDMS configuration is one device with all its parts (`vdms/VdmsDevices.java`):
+
+* `GET /api/vdms/devices` lists every device with no device above it (`parentDevice` is null), with
+  the devices below it as its parts: `Boiler #1` with `CCX001`, `FCX001`, `LIX001`, `FTX001`, … Folders
+  whose variables belong to no device are listed on their own, so every variable can still be
+  onboarded.
+* `GET /api/vdms/device?nodeId=` gives the device and each part as an `opcua_asset` with its own
+  variables (the device's members, properties included, methods not), `parentNodeId` linking each
+  part to the part it is in, and the current values of all of them, read in one batch. Each part's
+  `node_info` describes it as a device (its nameplate is read from the server, one read per part). An
+  Object that is no device is read as one part with the Variables directly under it: the shape of a
+  configuration made from a folder before devices were listed.
+
+Device detection is too generous to sort that list (rule 6 takes test data for devices), so
+`FolderClassifier` gives each folder (an Object with Variables directly under it) a `category` with
+`rule`, `reason` and `evidence`: `DEVICE`, `SYSTEM` (test data, memory, alarms), `METADATA` (a
+nameplate) or `UNKNOWN`. A device takes the category of its folders: `DEVICE` when one of them is,
+else `UNKNOWN`, else `SYSTEM` or `METADATA`. The rules are in
 [DEVICE-DETECTION.md, section 8](DEVICE-DETECTION.md#8-which-folders-hold-device-values).
 
 The result is computed and cached with the device index (6.1), so it follows every discovery run. If it
-fails, every folder is `UNKNOWN` and the devices are not affected. Nothing else reads it: monitoring,
-forwarding and writing do not depend on it.
+fails, every folder is `UNKNOWN` and the devices are not affected; if the devices cannot be worked out,
+every folder is listed on its own. Nothing else reads it: monitoring, forwarding and writing do not
+depend on it.
 
 ---
 
