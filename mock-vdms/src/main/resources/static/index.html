@@ -98,6 +98,7 @@ tr.ph td{background:var(--raised-2);font-size:12px;padding-top:6px;padding-botto
 .meta>div{display:flex;flex-direction:column;gap:2px;min-width:0}
 .meta .k{color:var(--muted);font-size:12px}
 .meta .v{overflow-wrap:anywhere}
+.meta>.wide{grid-column:1/-1}
 .steps{display:flex;gap:8px;flex-wrap:wrap}
 .step{font-size:13px;padding:6px 12px;border-radius:999px;background:var(--raised-2);color:var(--muted)}
 .step.on{background:var(--brand-tint);color:var(--brand-soft);font-weight:600}
@@ -522,14 +523,14 @@ function viewMeta() {
     ['Data type', esc(p.data_type || '–')], ['Engineering unit', esc(p.unit || '–')], ['EU range', esc(range(p))],
     ['Access', p.writable ? 'Read / Write' : 'Read'], ['Description', esc(p.description || '–')], ['Stored by VDMS', fmtTime(p.timestamp)],
     ['Node Id', `<span class="mono small">${esc(p.node_id)}</span>`],
-    ['Browse path', `<span class="mono small">${esc(p.browse_path || '–')}</span>`],
     ['Part', esc(partName(asset(p.asset_id)) || '–')],
     ...(p.state_labels ? [['States', esc(Object.entries(p.state_labels).map(([v, l]) => `${v} = ${l}`).join(', '))]] : []),
     ...(p.definition ? [['Definition', esc(p.definition)]] : []),
-    ['Configuration', esc(c.name)]];
+    ['Configuration', esc(c.name)],
+    ['Path', p.browse_path ? crumbs(parts(p.browse_path)) : '–', true]];
   return `<div class="scrim" data-act="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt" style="max-width:820px">
     <div class="row"><h2 id="mt">${esc(label(p))}</h2><span class="grow"></span><button class="link" data-act="closeMeta" aria-label="Close" style="padding:6px">${closeIcon}</button></div>
-    <div class="meta">${m.map(([k, x]) => `<div><span class="k">${k}</span><span class="v">${x}</span></div>`).join('')}</div>
+    <div class="meta">${m.map(([k, x, wide]) => `<div${wide ? ' class="wide"' : ''}><span class="k">${k}</span><span class="v">${x}</span></div>`).join('')}</div>
     ${p.writable ? `<div class="row" style="align-items:flex-end"><label class="field" style="flex:1;max-width:320px">Write new value${p.unit ? ' (' + esc(p.unit) + ')' : ''}<input class="input mono" id="wv" data-model="metaValue" value="${esc(S.metaValue)}"></label><button class="btn" data-act="write" ${S.metaBusy ? 'disabled' : ''}>${S.metaBusy ? 'Writing…' : 'Write'}</button></div>` : ''}
     <div class="row"><button class="btn btn-danger" data-act="unboard">Remove from onboarding</button><span class="grow"></span><button class="btn btn-primary" data-act="closeMeta">Done</button></div>
   </div></div>`;
