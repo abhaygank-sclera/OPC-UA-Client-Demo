@@ -86,8 +86,11 @@ public class VdmsDevices {
    * Body of {@code GET /api/vdms/devices}.
    *
    * @param discoveredAt when the node inventory was taken; null while the first discovery runs
+   * @param typesPending the server's type hierarchy is still being read: some parts may turn out to be
+   *     folders, so nothing should be onboarded from this list yet
    */
-  public record Devices(String endpointUrl, Instant discoveredAt, List<DeviceOption> devices) {}
+  public record Devices(
+      String endpointUrl, Instant discoveredAt, boolean typesPending, List<DeviceOption> devices) {}
 
   /**
    * One part of a device as an {@code opcua_asset} with its own variables as points.
@@ -100,9 +103,11 @@ public class VdmsDevices {
    * Body of {@code GET /api/vdms/device}: the device first, then its parts by browse path, and the
    * current values of all their variables.
    *
+   * @param typesPending as in {@link Devices}: the values are right, but the parts are not final
    * @param values the current values by NodeId, read with maxAge 0
    */
-  public record DeviceAssets(String endpointUrl, String nodeId, List<Part> parts, Map<String, DataValueDto> values) {}
+  public record DeviceAssets(
+      String endpointUrl, String nodeId, boolean typesPending, List<Part> parts, Map<String, DataValueDto> values) {}
 
   private final NodeRegistry nodes;
   private final SensorRegistry sensors;
@@ -129,8 +134,8 @@ public class VdmsDevices {
   /** Every device with its parts, and every folder of variables outside devices, by browse path. */
   public Devices devices() {
     Known known = known();
-    return new Devices(endpointUrl(), nodes.updatedAt(),
-        options(nodes.all(), known.devices(), known.deviceOfVariable(), categories()));
+    return new Devices(endpointUrl(), nodes.updatedAt(), known.typesPending(),
+        options(nodes.all(), known.devices(), known.deviceOfVariable(), known.categories()));
   }
 
   /**
@@ -284,14 +289,13 @@ public class VdmsDevices {
     }
     Known known = known();
     Map<String, DeviceSummary> byId = byId(known.devices());
-    Map<String, FolderClassifier.Result> categories = categories();
 
     // Each part with its variables: the device and the devices below it, or the folder alone.
     Map<String, List<NodeSummary>> variablesOfPart = new LinkedHashMap<>();
     Map<String, String> parentOf = new HashMap<>();
     if (byId.containsKey(node.nodeId())) {
       for (DeviceSummary part : partsOf(node.nodeId(), byId)) {
-        variablesOfPart.put(part.nodeId(), devices.variables(part.nodeId()));
+        variablesOfPart.put(part.nodeId(), known.variablesOfDevice().getOrDefault(part.nodeId(), List.of()));
         if (!part.nodeId().equals(node.nodeId())) {
           parentOf.put(part.nodeId(), part.parentDevice());
         }
@@ -314,14 +318,14 @@ public class VdmsDevices {
         return; // the device index and the inventory are taken from the same run; guarded anyway
       }
       List<String> variableIds = variables.stream().map(NodeSummary::nodeId).toList();
-      FolderClassifier.Result c = categories.get(partId);
+      FolderClassifier.Result c = known.categories().get(partId);
       FolderDevice device = known.ok()
           ? deviceOf(partId, variableIds, byId, known.deviceOfVariable(), c == null ? Category.UNKNOWN : c.category())
           : FolderDevice.NOT_KNOWN;
       List<SensorDefinition> own = variableIds.stream().map(definitions::get).filter(Objects::nonNull).toList();
       parts.add(new Part(parentOf.get(partId), onboarding.assetFor(partNode, device, own)));
     });
-    return new DeviceAssets(endpointUrl(), node.nodeId(), parts, values);
+    return new DeviceAssets(endpointUrl(), node.nodeId(), known.typesPending(), parts, values);
   }
 
   /** The device first, then every device below it, by browse path. */
@@ -406,15 +410,21 @@ public class VdmsDevices {
   /**
    * @param ok false when the devices could not be worked out (then there are none here)
    */
-  private record Known(boolean ok, List<DeviceSummary> devices, Map<String, DeviceRef> deviceOfVariable) {}
+  private record Known(
+      boolean ok, boolean typesPending, List<DeviceSummary> devices, Map<String, DeviceRef> deviceOfVariable,
+      Map<String, List<NodeSummary>> variablesOfDevice, Map<String, FolderClassifier.Result> categories) {}
 
-  /** The devices and the device of each variable; none when they could not be worked out. */
+  /**
+   * The devices with their variables; none when they could not be worked out. Asked for once per request:
+   * a second look could find other devices.
+   */
   private Known known() {
     try {
-      return new Known(true, devices.list().devices(), devices.devicesByVariable());
+      DeviceService.Snapshot s = devices.snapshot();
+      return new Known(true, s.typesPending(), s.devices(), s.deviceOfVariable(), s.variablesOfDevice(), s.folders());
     } catch (RuntimeException e) {
       log.debug("Devices not known, every folder is listed on its own: {}", e.toString());
-      return new Known(false, List.of(), Map.of());
+      return new Known(false, false, List.of(), Map.of(), Map.of(), Map.of());
     }
   }
 
@@ -438,15 +448,6 @@ public class VdmsDevices {
       }
     }
     return byParent;
-  }
-
-  private Map<String, FolderClassifier.Result> categories() {
-    try {
-      return devices.folderCategories();
-    } catch (RuntimeException e) {
-      log.debug("Folders not classified: {}", e.toString());
-      return Map.of();
-    }
   }
 
   private String endpointUrl() {

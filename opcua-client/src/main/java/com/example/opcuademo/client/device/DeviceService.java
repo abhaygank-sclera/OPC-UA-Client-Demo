@@ -122,6 +122,22 @@ public class DeviceService {
   /** The device a variable belongs to; a part's variables belong to the part, not to its parent. */
   public record DeviceRef(String nodeId, String displayName, String path) {}
 
+  /**
+   * Everything about the devices from one device index. Separate calls may see different ones, because
+   * the index is rebuilt when the server's ObjectTypeTree arrives: a pipe of a folder type is a device
+   * before and none after.
+   *
+   * @param typesPending the server's ObjectTypeTree is still being read, so the devices are provisional
+   *     (see {@link DeviceList#typeTreeLoaded}); false once it is in, and when reading it has failed:
+   *     then these are the best there is
+   * @param variablesOfDevice the properties and data variables of each device, without those of its parts
+   * @param folders whether each Object with Variables directly under it holds the values of a device,
+   *     by its NodeId (see {@link FolderClassifier})
+   */
+  public record Snapshot(
+      boolean typesPending, List<DeviceSummary> devices, Map<String, DeviceRef> deviceOfVariable,
+      Map<String, List<NodeSummary>> variablesOfDevice, Map<String, FolderClassifier.Result> folders) {}
+
   private record Cached(
       Instant discoveredAt, ObjectTypeTree tree, DeviceIndex index, Map<String, FolderClassifier.Result> folders) {}
 
@@ -173,6 +189,19 @@ public class DeviceService {
         nodes.updatedAt(), indexed.tree() != null, devices);
   }
 
+  /** The devices, their variables and the folder categories, all from the same device index. */
+  public Snapshot snapshot() {
+    Cached indexed = indexed();
+    // Not "is it still being read": that may have ended since the index was made without it.
+    boolean typesPending = indexed.tree() == null
+        && connection.getClient().map(client -> !typeTrees.objectTypesFailed(client)).orElse(false);
+    List<Device> devices = indexed.index().devices();
+    Map<String, List<NodeSummary>> variables = new HashMap<>();
+    devices.forEach(d -> variables.put(d.node().nodeId(), variables(d)));
+    return new Snapshot(typesPending, devices.stream().map(this::summary).toList(), byVariable(devices), variables,
+        indexed.folders());
+  }
+
   /**
    * The data variables of a device (not its properties or methods), as discovery recorded them.
    *
@@ -182,14 +211,9 @@ public class DeviceService {
     return find(nodeId).members().stream().filter(m -> m.kind() == Kind.VALUE).map(Member::node).toList();
   }
 
-  /**
-   * The properties and data variables of a device (not its methods or the variables of its parts), as
-   * discovery recorded them.
-   *
-   * @throws DeviceNotFoundException if no device has this NodeId
-   */
-  public List<NodeSummary> variables(String nodeId) {
-    return find(nodeId).members().stream().filter(m -> m.kind() != Kind.METHOD).map(Member::node).toList();
+  /** Its properties and data variables, not its methods or the variables of its parts. */
+  private static List<NodeSummary> variables(Device device) {
+    return device.members().stream().filter(m -> m.kind() != Kind.METHOD).map(Member::node).toList();
   }
 
   /** @throws DeviceNotFoundException if no device has this NodeId */
@@ -231,7 +255,7 @@ public class DeviceService {
   }
 
   private static List<String> variableIds(Device device) {
-    return device.members().stream().filter(m -> m.kind() != Kind.METHOD).map(m -> m.node().nodeId()).toList();
+    return variables(device).stream().map(NodeSummary::nodeId).toList();
   }
 
   /**
@@ -240,8 +264,12 @@ public class DeviceService {
    * most {@link TypeTrees#WAIT} for the server's ObjectTypeTree.
    */
   public Map<String, DeviceRef> devicesByVariable() {
+    return byVariable(index().devices());
+  }
+
+  private static Map<String, DeviceRef> byVariable(List<Device> devices) {
     Map<String, DeviceRef> map = new HashMap<>();
-    for (Device device : index().devices()) {
+    for (Device device : devices) {
       DeviceRef ref = new DeviceRef(device.node().nodeId(), device.node().displayName(), device.node().path());
       for (Member member : device.members()) {
         if (member.kind() != Kind.METHOD) {
@@ -250,14 +278,6 @@ public class DeviceService {
       }
     }
     return map;
-  }
-
-  /**
-   * Whether each Object with Variables directly under it holds the values of a device, by its NodeId
-   * (see {@link FolderClassifier}); from the same cache as the devices.
-   */
-  public Map<String, FolderClassifier.Result> folderCategories() {
-    return indexed().folders();
   }
 
   // region index
@@ -305,7 +325,7 @@ public class DeviceService {
       Cached current = cached;
       return current == null ? null : current.tree(); // keep the last one while disconnected
     }
-    ObjectTypeTree tree = typeTrees.objectTypes(client.get(), TypeTrees.WAIT).orElse(null);
+    ObjectTypeTree tree = typeTrees.objectTypesForRequest(client.get()).orElse(null);
     if (tree == null) {
       log.debug("ObjectTypeTree not read yet, devices are told apart by type names");
     }

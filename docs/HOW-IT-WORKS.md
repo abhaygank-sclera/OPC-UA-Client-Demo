@@ -309,10 +309,23 @@ every rescan that changed something.
 
 ### 3.6 Type trees
 
-Milo builds a type tree with one Browse per type, and every caller waits; on a slow server that
-takes minutes. `discovery/TypeTrees.java` therefore reads the ObjectTypeTree, VariableTypeTree and
-DataTypeTree on `opcua-type-trees` threads, once per `OpcUaClient`. Nothing waits for them
-without a limit:
+A type tree is the server's whole type hierarchy, so reading it takes many requests:
+
+* Milo sizes them by the server's OperationLimits, and asks for **one node at a time** when the
+  server reports none or 0 ("no limit"). `connection/BatchingOpcUaClient.java` gives it
+  `browse-batch-size` nodes per Browse and `read-batch-size` (at most 100) per Read instead. A limit
+  the server reports is kept, and a server that refuses a batch is asked for single nodes.
+* The ObjectTypeTree decides which Objects are devices, so the device list waits for it.
+  `discovery/ObjectTypeTreeReader.java` reads it level by level, without Milo's extra Read for every
+  type that has subtypes.
+
+On the OPC Foundation sample server (remote, limits 0) the ObjectTypeTree took about 2 minutes with
+one node per request and takes about 3 seconds now; the DataTypeTree took over 4 minutes and takes
+about 30 seconds.
+
+It can still take long on a slow server, and Milo makes every caller wait. `discovery/TypeTrees.java`
+therefore reads the ObjectTypeTree, VariableTypeTree and DataTypeTree on `opcua-type-trees` threads,
+once per `OpcUaClient`. Nothing waits for them without a limit:
 
 * A web request waits at most 3 s (`TypeTrees.WAIT`), then falls back: `NodeAttributeReader`
   reads BrowseNames instead, `DeviceService` recognises folders, alarms and state machines by type
@@ -563,7 +576,7 @@ rules are explained in [DEVICE-DETECTION.md](DEVICE-DETECTION.md).
   itself; the only extra server call is the HasInterface browse during discovery (3.2, step 5).
 * On demand, when the API is called. The result is cached and rebuilt only when a discovery run
   has changed the inventory or the server's ObjectTypeTree has become available.
-* A request waits at most 3 s for the ObjectTypeTree (3.6). Until it is there, the list says
+* Requests wait for the ObjectTypeTree (3.6) only during the first 3 s of its read. Until it is there, the list says
   `typeTreeLoaded: false`: folders, alarms and state machines are recognised by type name, and
   subtypes of DI's device types are not recognised yet. The page asks again every 5 s until the
   tree is in.
@@ -694,6 +707,11 @@ A VDMS configuration is one device with all its parts (`vdms/VdmsDevices.java`):
   the devices below it as its parts: `Boiler #1` with `CCX001`, `FCX001`, `LIX001`, `FTX001`, … Folders
   whose variables belong to no device are listed on their own, so every variable can still be
   onboarded.
+* Both answers say `typesPending: true` until the ObjectTypeTree is read (or could not be). Before
+  that, `DrumX001` and `PipeX001`, whose types are subtypes of FolderType, count as parts. VDMS keeps
+  waiting in step 2, refuses to save, and adds no parts to a configuration while it is true. Each
+  answer is made from one `DeviceService.snapshot()`, so the tree arriving meanwhile cannot mix the
+  devices from before and after it.
 * `GET /api/vdms/device?nodeId=` gives the device and each part as an `opcua_asset` with its own
   variables (the device's members, properties included, methods not), `parentNodeId` linking each
   part to the part it is in, and the current values of all of them, read in one batch. Each part's

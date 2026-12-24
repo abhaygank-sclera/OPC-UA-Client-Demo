@@ -76,7 +76,9 @@ a device of an OPC UA server, with all its parts, the server's endpoint and the 
   1. *Configuration*: a name and the server's endpoint URL (`opc.tcp://host:port/path`). The
      endpoint, security and sign-in start as the OPC UA client's. **Connect & find assets** connects
      the client only when the server, the security or the user differ (a blank password keeps the
-     client's sign-in on the same server), waits until it is connected and has browsed the server.
+     client's sign-in on the same server), waits until it is connected (one failed try is not the end:
+     the client tries again by itself), has browsed the server and has read its types, which takes a few
+     minutes on a slow server. Until then the parts of an asset are not final, and saving is refused.
      Another server moves the client: the page says first how many configurations of its current
      server go Offline (their onboarded variables are kept).
   2. *Asset*: every device the client found that is not part of another one, with its type, number of
@@ -85,9 +87,11 @@ a device of an OPC UA server, with all its parts, the server's endpoint and the 
      onboarded. An asset belongs to one configuration: one already onboarded on this server is marked
      "Onboarded" with its configuration, cannot be chosen, and **Open** goes to its page (to onboard
      more of its variables there). Three groups, from the client's `category`:
-     - **Devices** and **Unclassified** (the server does not say) are open.
-     - **Other** (test data, memory, server internals, nameplates) is closed. It still shows the
-       chosen entry and those in use, a search looks into it, and its entries can be chosen too.
+     - **Devices** is always open.
+     - **Unclassified** (the server does not say) and **Other** (test data, memory, server internals,
+       nameplates) start closed; a click opens and closes them. Closed, they still show the chosen
+       entry and those in use, a search looks into them, and their entries can be chosen too. On a
+       server without any device, Unclassified starts open.
      - **Show as device** and **Hide** overrule the client for that entry of that server, whichever
        configurations exist, until **Reset**. They only move it in this list: what is onboarded stays.
 
@@ -152,7 +156,7 @@ per batch. If a point appears several times in one batch, only its last reading 
 |---|---|---|
 | GET | `/api/opcua/client` | the client's connection for step 1: `reachable`, `state`, `connected`, `endpoint_url` (the configured one), `security_policy_uri`, `security_policy`, `message_security_mode`, `user_token_type`, `username`, `error`. Never a password |
 | POST | `/api/opcua/client/connect` | step 1: `{endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password, configuration_id}`. The client connects to that server when the server, security or user differ (`configuration_id`, from Edit: a blank password is the stored one, on that configuration's server). 400 if the endpoint is not `opc.tcp://…` or a password is needed. Answers `{reconnecting, server_changed, message}` |
-| GET | `/api/opcua/devices` | step 2: `{endpoint_url, discovering, devices[]}`, each with `node_id`, `path`, `display_name`, `type_definition`, `device` (false for a folder of values outside devices), `detected_by`, `parts`, `variables`, `names` (up to 4: its parts, or its variables), `category` (`DEVICE`, `SYSTEM`, `METADATA`, `UNKNOWN`; the user's when `overridden`), `auto_category` (the client's), `rule`, `reason`, `evidence`, `configured_by` (`[{id, name}]`) |
+| GET | `/api/opcua/devices` | step 2: `{endpoint_url, discovering, devices[]}` (`discovering` until the client has browsed the server and read its types), each with `node_id`, `path`, `display_name`, `type_definition`, `device` (false for a folder of values outside devices), `detected_by`, `parts`, `variables`, `names` (up to 4: its parts, or its variables), `category` (`DEVICE`, `SYSTEM`, `METADATA`, `UNKNOWN`; the user's when `overridden`), `auto_category` (the client's), `rule`, `reason`, `evidence`, `configured_by` (`[{id, name}]`) |
 | PUT | `/api/opcua/devices/category` | `{endpoint_url, node_id, category}`: `DEVICE` (Show as device), `SYSTEM` (Hide) or `null` (Reset). 400 for anything else. Answers 204 |
 | GET | `/api/opcua/configurations` | `configurations` (each with `status`, `status_reason`, `other_server`, `root` (the device's asset: `node_id`, `browse_path`, `name`, `parts`, and its `device`: `name`, `type`, `path`, `part_of`, `manufacturer`, `model`, `serial_number`, `hardware_revision`, `software_revision`, `asset_id`; null without one), `variables_total`, `variables_active`, `has_password`; never the password), `current` (the first Online one) and `client` (the last health check: `endpoint_url`, `state`, `connected`, `reachable`, `served`) |
 | POST | `/api/opcua/configurations` | `{name, endpoint_url, security_policy_uri, message_security_mode, user_token_type, username, password, node_id}` (`folder_node_id` is still accepted for `node_id`): save the configuration, one asset per part of the device (active, each with its `parent_asset_id`) and their variables (inactive), then push. 409 if the device, or one of its parts, is already an asset of another configuration of that server |

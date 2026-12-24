@@ -593,7 +593,7 @@ function clientNote(f) {
     Connecting with other security or another user reconnects the client, for every configuration on this server.</span></div>`;
 }
 
-/** Devices first; what the client took for test data, memory or a nameplate is closed, not gone. */
+/** Devices first. The other two groups start closed and open with a click; what is in them is not gone. */
 const GROUPS = [
   ['devices', 'Devices', 'the server’s model marks these as devices; each comes with all its parts'],
   ['unclassified', 'Unclassified', 'the server does not say whether these are devices'],
@@ -606,11 +606,11 @@ function deviceGroups(f, list, seen, searching) {
     const all = list.filter((x) => groupOf(x) === id);
     if (!all.length) return '';
     // A closed group still shows the device that is chosen and those in use; a search looks into it.
-    const closed = id === 'other' && !searching && !f.showOther;
+    const toggles = id !== 'devices' && !searching, closed = toggles && !f.open[id];
     const rows = closed ? all.filter((x) => x.node_id === f.node || x.configured_by.length) : all;
     const name = `${title} (${all.length})`;
-    const head = id === 'other' && !searching
-      ? `<button class="btn btn-ghost btn-sm" id="otherToggle" data-act="toggleOther" aria-expanded="${!closed}">${closed ? '▸' : '▾'} ${name}</button>`
+    const head = toggles
+      ? `<button class="btn btn-ghost btn-sm" id="${id}Toggle" data-act="toggleGroup" data-id="${id}" aria-expanded="${!closed}">${closed ? '▸' : '▾'} ${name}</button>`
       : `<b style="font-weight:600">${name}</b>`;
     return `<div class="group" role="group" aria-label="${title}"><div class="grouphead">${head}<span class="meta-t">${hint}${closed && rows.length ? ` · ${rows.length} shown` : ''}</span></div>${rows.map((x) => deviceRow(f, x, seen)).join('')}</div>`;
   }).join('');
@@ -864,7 +864,7 @@ async function loop() {
 
 /* ---------- step 1: the client's connection ---------- */
 const blankForm = () => ({ id: null, step: 1, client: null, name: '', endpoint: '', mode: 'None', policy: 'Basic256Sha256', auth: 'Anonymous', user: '', pass: '', origUser: '', hasPassword: false,
-  node: null, origNode: null, origPath: '', origEndpoint: '', options: null, fq: '', showOther: false, categoryBusy: false, error: '', progress: '', busy: false });
+  node: null, origNode: null, origPath: '', origEndpoint: '', options: null, fq: '', open: { unclassified: false, other: false }, categoryBusy: false, error: '', progress: '', busy: false });
 const settingsOf = (f) => ({
   endpoint_url: f.endpoint.trim(),
   configuration_id: f.id,
@@ -910,7 +910,10 @@ async function waitConnected(f, settings) {
     render();
   }
 }
-/** Until the client's discovery has run, so the device list is complete. */
+/**
+ * Until the client has browsed the server and read its types, so the device list is complete and final. A slow server
+ * can need a few minutes for its types.
+ */
 async function waitDevices(f) {
   const started = Date.now();
   for (;;) {
@@ -918,8 +921,9 @@ async function waitDevices(f) {
     // After a switch, the client lists the new server's devices only once it has browsed it.
     if (!devices.discovering && sameServer(devices.endpoint_url, f.endpoint)) return devices;
     if (S.form !== f) throw new Error('closed');
-    if (Date.now() - started > 120000) throw new Error('The OPC UA client is still browsing the server; try again in a moment.');
-    f.progress = `The OPC UA client is browsing the server… (${Math.round((Date.now() - started) / 1000)} s)`;
+    if (Date.now() - started > 300000) throw new Error('The OPC UA client is still browsing the server; try again in a moment.');
+    const waited = Math.round((Date.now() - started) / 1000);
+    f.progress = `The OPC UA client is browsing the server… (${waited} s)` + (waited > 30 ? ' A slow server can take a few minutes.' : '');
     render();
     await sleep(1500);
   }
@@ -1003,6 +1007,8 @@ const A = {
       render();
       const before = f.options && f.options.endpoint_url;
       f.options = await waitDevices(f);
+      // Without any device on the server, a closed Unclassified would leave the list empty.
+      if (!f.options.devices.some((x) => groupOf(x) === 'devices')) f.open.unclassified = true;
       const here = f.options.endpoint_url;
       // A node chosen on one server is not a node of another, even where the NodeId is spelled the same.
       if (before && !sameServer(before, here)) f.node = f.id !== null && sameServer(here, f.origEndpoint) ? f.origNode : null;
@@ -1023,7 +1029,7 @@ const A = {
   chooseNode: (id) => { S.form.node = id; render(); },
   // An asset onboarded already: its page, to onboard more of its variables there.
   openOnboarded: (id) => { S.form = null; S.settings = false; A.open(id); },
-  toggleOther: () => { S.form.showOther = !S.form.showOther; render(); },
+  toggleGroup: (id) => { S.form.open[id] = !S.form.open[id]; render(); },
   deviceShow: (id) => setCategory(id, 'DEVICE'),
   deviceHide: (id) => setCategory(id, 'SYSTEM'),
   deviceAuto: (id) => setCategory(id, null),

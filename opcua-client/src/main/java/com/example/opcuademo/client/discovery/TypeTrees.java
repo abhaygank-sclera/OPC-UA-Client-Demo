@@ -25,10 +25,10 @@ import org.springframework.stereotype.Component;
 /**
  * The server's ObjectType, VariableType and DataType trees, without waiting for them.
  *
- * <p>Milo builds a tree on the first {@code getXxxTypeTree()} call by browsing the server's whole
- * type hierarchy, one Browse per type, and every caller waits until it is done; it is then
- * cached. On a slow or overloaded server that takes minutes, and every web request that needed
- * the tree hung with it. Here the tree is built on a background thread, and a caller waits at
+ * <p>A tree is built on the first {@code getXxxTypeTree()} call by browsing the server's whole type
+ * hierarchy, and every caller waits until it is done; it is then cached. The client asks for many
+ * types per request, but a slow or overloaded server can still take long, and every web request
+ * that needed the tree hung with it. Here it is built on a background thread, and a caller waits at
  * most {@link #WAIT}: without the tree it falls back (type names instead of subtypes, a Read of
  * BrowseNames instead of the tree) and gets the tree on a later call. A failed build is retried
  * after {@link #RETRY_AFTER}; a new session starts over, since the connection manager may have
@@ -59,6 +59,22 @@ public class TypeTrees {
   /** The ObjectTypeTree if it is read within {@code wait}, else empty while it is read in the background. */
   public Optional<ObjectTypeTree> objectTypes(OpcUaClient client, Duration wait) {
     return objectTypes.get(client, wait);
+  }
+
+  /**
+   * The ObjectTypeTree for a web request. The {@link #WAIT} counts from the start of the read, not from
+   * this call: a server that takes minutes holds up the first requests, not every one of them.
+   */
+  public Optional<ObjectTypeTree> objectTypesForRequest(OpcUaClient client) {
+    return objectTypes.getWithin(client, WAIT);
+  }
+
+  /**
+   * Whether a read of the ObjectTypeTree has failed in this session, so waiting for it may never end
+   * (it is still retried). False while the first read is going.
+   */
+  public boolean objectTypesFailed(OpcUaClient client) {
+    return objectTypes.failed(client);
   }
 
   /** The DataTypeTree if it is read within {@code wait}, else empty while it is read in the background. */
@@ -92,7 +108,8 @@ public class TypeTrees {
       T load(K key) throws Exception;
     }
 
-    private record Attempt<K, T>(K key, CompletableFuture<T> future, long startedAt) {}
+    /** @param retry an earlier attempt for this key failed */
+    private record Attempt<K, T>(K key, CompletableFuture<T> future, long startedAt, boolean retry) {}
 
     private final String what;
     private final Loader<K, T> loader;
@@ -123,6 +140,18 @@ public class TypeTrees {
         Thread.currentThread().interrupt();
         return Optional.empty();
       }
+    }
+
+    /** As {@link #get}, but waits at most until {@code limit} after the read began. */
+    Optional<T> getWithin(K key, Duration limit) {
+      long elapsed = nanoClock.getAsLong() - attemptFor(key).startedAt();
+      return get(key, limit.minusNanos(elapsed)); // zero or less: no wait
+    }
+
+    /** Whether an attempt for this key has failed since the last reset. */
+    synchronized boolean failed(K key) {
+      return attempt != null && attempt.key() == key
+          && (attempt.retry() || attempt.future().isCompletedExceptionally());
     }
 
     /** Forgets the value, so the next call reads it again. A read still running is left to finish. */
@@ -157,7 +186,8 @@ public class TypeTrees {
             log.debug("{} read from the server in {} ms", what, ms);
           }
         });
-        current = new Attempt<>(key, future, startedAt);
+        // Started again for the same key only after a failure.
+        current = new Attempt<>(key, future, startedAt, current != null && current.key() == key);
         attempt = current;
       }
       return current;

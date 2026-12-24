@@ -45,6 +45,8 @@ import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn;
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId;
 import org.eclipse.milo.opcua.stack.core.types.structured.EndpointDescription;
 import org.eclipse.milo.opcua.stack.core.util.EndpointUtil;
+import org.eclipse.milo.opcua.stack.transport.client.tcp.OpcTcpClientTransport;
+import org.eclipse.milo.opcua.stack.transport.client.tcp.OpcTcpClientTransportConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -500,7 +502,9 @@ public class OpcUaConnectionManager implements SmartLifecycle {
             .setRequestTimeout(uint(props.requestTimeoutMs()))
             .setSessionTimeout(uint(props.sessionTimeoutMs()))
             .build();
-    return OpcUaClient.create(config, transport -> transport.setConnectTimeout(uint(5000)));
+    OpcTcpClientTransportConfig transport = OpcTcpClientTransportConfig.newBuilder().setConnectTimeout(uint(5000)).build();
+    return new BatchingOpcUaClient(config, new OpcTcpClientTransport(transport),
+        props.discovery().browseBatchSize(), props.discovery().readBatchSize());
   }
 
   private IdentityProvider identityProvider(ConnectionTarget t) {

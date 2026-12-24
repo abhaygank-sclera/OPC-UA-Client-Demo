@@ -107,6 +107,54 @@ class TypeTreesTest {
     assertThat(slot.get(client, Duration.ZERO)).contains("tree");
   }
 
+  /** Each request for the devices waited 3 s again while a slow server's types were read for minutes. */
+  @Test
+  void aRequestWaitsOnlyUntilTheLimitAfterTheReadBegan() throws Exception {
+    CountDownLatch serverAnswers = new CountDownLatch(1);
+    Slot<Object, String> slot = slot(key -> {
+      serverAnswers.await();
+      return "tree";
+    });
+    Object client = new Object();
+    assertThat(slot.get(client, Duration.ZERO)).isEmpty(); // the read begins
+    clock.addAndGet(Duration.ofSeconds(60).toNanos());
+
+    long started = System.nanoTime();
+    assertThat(slot.getWithin(client, Duration.ofSeconds(60))).as("the limit has passed").isEmpty();
+    assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+
+    serverAnswers.countDown();
+    assertThat(slot.getWithin(client, Duration.ofSeconds(65))).as("5 s are left").contains("tree");
+  }
+
+  @Test
+  void aFailureIsRememberedWhileItIsRetriedAndForgottenAfterReset() throws Exception {
+    CountDownLatch retryAnswers = new CountDownLatch(1);
+    Slot<Object, String> slot = slot(key -> {
+      if (loads.incrementAndGet() == 1) {
+        throw new IllegalStateException("Bad_Timeout");
+      }
+      retryAnswers.await();
+      return "tree";
+    });
+    Object client = new Object();
+
+    assertThat(slot.failed(client)).as("not started").isFalse();
+    assertThat(slot.get(client, Duration.ofSeconds(5))).isEmpty();
+    assertThat(slot.failed(client)).isTrue();
+    assertThat(slot.failed(new Object())).as("another client").isFalse();
+
+    clock.addAndGet(RETRY_AFTER.toNanos());
+    assertThat(slot.get(client, Duration.ZERO)).isEmpty();
+    assertThat(loads.get()).isLessThanOrEqualTo(2);
+    assertThat(slot.failed(client)).as("while it is retried").isTrue();
+
+    slot.reset();
+    assertThat(slot.get(client, Duration.ZERO)).isEmpty();
+    assertThat(slot.failed(client)).as("a new session starts over").isFalse();
+    retryAnswers.countDown();
+  }
+
   private Slot<Object, String> slot(Slot.Loader<Object, String> loader) {
     return new Slot<>("TestTree", loader, executor, RETRY_AFTER, clock::get);
   }

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.opcuademo.client.discovery.BrowsePathPattern;
@@ -14,9 +15,9 @@ import com.example.opcuademo.client.device.DeviceClassifier;
 import com.example.opcuademo.client.device.DeviceIndex;
 import com.example.opcuademo.client.device.DeviceIndex.Kind;
 import com.example.opcuademo.client.device.DeviceService;
-import com.example.opcuademo.client.device.DeviceService.DeviceList;
 import com.example.opcuademo.client.device.DeviceService.DeviceRef;
 import com.example.opcuademo.client.device.DeviceService.DeviceSummary;
+import com.example.opcuademo.client.device.DeviceService.Snapshot;
 import com.example.opcuademo.client.device.FolderClassifier;
 import com.example.opcuademo.client.device.FolderClassifier.Category;
 import com.example.opcuademo.client.discovery.NodeAttributeReader;
@@ -34,7 +35,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.InputStream;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -250,6 +250,13 @@ class VdmsDevicesTest {
     });
   }
 
+  /** The boiler with its two parts, as device detection gives it. */
+  private Snapshot snapshot(boolean typesPending) {
+    return new Snapshot(typesPending, boilerDevices, boilerVariables, Map.of(BOILER, List.of(),
+        FC, nodes(FC + "/Measurement", FC + "/SetPoint", FC + "/ControlOut"), LI, nodes(LI + "/Output", "Shared")),
+        categories);
+  }
+
   private List<NodeSummary> nodes(String... ids) {
     return List.of(ids).stream().map(id -> nodes.stream().filter(n -> n.nodeId().equals(id)).findFirst().orElseThrow())
         .toList();
@@ -258,12 +265,7 @@ class VdmsDevicesTest {
   @Test
   void aDeviceIsReadWithEachPartAndItsOwnVariables() {
     readsValues();
-    when(devices.list()).thenReturn(new DeviceList(3, "standard", 0, Instant.now(), true, boilerDevices));
-    when(devices.devicesByVariable()).thenReturn(boilerVariables);
-    when(devices.folderCategories()).thenReturn(categories);
-    when(devices.variables(BOILER)).thenReturn(List.of());
-    when(devices.variables(FC)).thenReturn(nodes(FC + "/Measurement", FC + "/SetPoint", FC + "/ControlOut"));
-    when(devices.variables(LI)).thenReturn(nodes(LI + "/Output", "Shared"));
+    when(devices.snapshot()).thenReturn(snapshot(false));
     when(devices.details(anyString())).thenThrow(new IllegalStateException("not connected"));
 
     DeviceAssets device = vdmsDevices.device(BOILER);
@@ -280,14 +282,43 @@ class VdmsDevicesTest {
         .containsExactly("Objects/Boilers/Boiler1/LI/Output", "Objects/Shared");
     assertThat(device.values()).containsOnlyKeys(FC + "/Measurement", FC + "/SetPoint", FC + "/ControlOut",
         LI + "/Output", "Shared");
+    assertThat(device.typesPending()).isFalse();
+  }
+
+  /**
+   * On a slow server the types arrive minutes after the connection, and the drum and pipes of a boiler,
+   * devices until then, are folders from then on. When that happened during a save, looking the parts up
+   * again failed with "No device with NodeId".
+   */
+  @Test
+  void theDevicesAreLookedUpOncePerRequestAndProvisionalUntilTheTypesAreRead() {
+    readsValues();
+    when(devices.snapshot()).thenReturn(snapshot(true)).thenThrow(new IllegalStateException("looked up again"));
+
+    DeviceAssets device = vdmsDevices.device(BOILER);
+
+    assertThat(device.typesPending()).isTrue();
+    assertThat(device.parts()).hasSize(3);
+    assertThat(device.values()).as("the values are right all the same").hasSize(5);
+    verify(devices).snapshot();
+  }
+
+  @Test
+  void theListSaysWhetherTheTypesAreStillBeingRead() {
+    readsValues();
+    when(devices.snapshot()).thenReturn(snapshot(true), snapshot(false));
+
+    assertThat(vdmsDevices.devices().typesPending()).isTrue();
+    assertThat(vdmsDevices.devices()).satisfies(d -> {
+      assertThat(d.typesPending()).isFalse();
+      assertThat(d.devices()).extracting(DeviceOption::nodeId).containsExactly(BOILER, "Tags");
+    });
   }
 
   @Test
   void aPartIsReadAsADeviceOfItsOwn() {
     readsValues();
-    when(devices.list()).thenReturn(new DeviceList(3, "standard", 0, Instant.now(), true, boilerDevices));
-    when(devices.devicesByVariable()).thenReturn(boilerVariables);
-    when(devices.variables(LI)).thenReturn(nodes(LI + "/Output", "Shared"));
+    when(devices.snapshot()).thenReturn(snapshot(false));
 
     DeviceAssets li = vdmsDevices.device(LI);
 
@@ -306,7 +337,7 @@ class VdmsDevicesTest {
     String setPoint = FC + "/SetPoint";
     sensors.acquire("vdms:cfg", List.of(onDemand.definition(setPoint, null, "onboarded in VDMS")));
     readsValues();
-    when(devices.list()).thenThrow(new IllegalStateException("no devices"));
+    when(devices.snapshot()).thenThrow(new IllegalStateException("no devices"));
 
     DeviceAssets device = vdmsDevices.device(FC);
 
@@ -326,7 +357,7 @@ class VdmsDevicesTest {
   @Test
   void aNodeWithoutVariablesOrNotAnObjectIsRefused() {
     readsValues();
-    when(devices.list()).thenThrow(new IllegalStateException("no devices"));
+    when(devices.snapshot()).thenThrow(new IllegalStateException("no devices"));
 
     assertThatThrownBy(() -> vdmsDevices.device("Boilers/Boiler1/Pipe")).isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Pipe has no variables");

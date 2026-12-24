@@ -178,7 +178,11 @@ public class OpcuaService {
    */
   public record DeviceCategory(String endpoint_url, String node_id, String category) {}
 
-  /** Answer of {@code GET /api/opcua/devices}. */
+  /**
+   * Answer of {@code GET /api/opcua/devices}.
+   *
+   * @param discovering the client is still browsing the server or reading its types: the devices may still change
+   */
   public record DeviceOptions(String endpoint_url, boolean discovering, List<DeviceOption> devices) {}
 
   /**
@@ -415,7 +419,7 @@ public class OpcuaService {
           texts(d.path("names")), override != null ? override : auto, auto, override != null, text(d, "rule"),
           text(d, "reason"), texts(d.path("evidence")), usedBy.getOrDefault(nodeId, List.of())));
     }
-    return new DeviceOptions(endpoint, answer.path("discoveredAt").isNull(), devices);
+    return new DeviceOptions(endpoint, answer.path("discoveredAt").isNull() || partsNotFinal(answer), devices);
   }
 
   /**
@@ -590,12 +594,24 @@ public class OpcuaService {
     c.setPassword(userName ? blankToNull(r.password()) : null);
   }
 
+  /**
+   * Whether the client is still reading the server's types. Until it has them it takes a pipe or a drum that is
+   * only a folder for a part of its own, so its parts must not be stored.
+   */
+  private static boolean partsNotFinal(JsonNode answer) {
+    return answer.path("typesPending").asBoolean(false);
+  }
+
   /** The device with its parts from the client, which must be on the configuration's server. */
   private JsonNode deviceOnClientServer(String endpointUrl, String nodeId) {
     JsonNode device = client.device(nodeId);
     String on = text(device, "endpointUrl");
     if (endpointUrl != null && !endpointUrl.isBlank() && on != null && !sameServer(on, endpointUrl)) {
       throw new IllegalArgumentException("The OPC UA client is on " + on + ", not " + endpointUrl);
+    }
+    if (partsNotFinal(device)) {
+      throw new IllegalStateException("The OPC UA client is still reading the server's types, so the parts of this asset "
+          + "are not final yet. Nothing was saved: try again in a moment (a slow server takes a few minutes).");
     }
     return device;
   }
@@ -645,8 +661,10 @@ public class OpcuaService {
       if (on != null && !sameServer(on, c.getEndpoint_url())) {
         error = "The OPC UA client is on " + on + ": showing the last values stored";
       } else {
-        writeDevice(c, live.path("parts"));
-        attributes.flush();
+        if (!partsNotFinal(live)) {
+          writeDevice(c, live.path("parts"));
+          attributes.flush();
+        }
         values = live.path("values");
       }
     } catch (RestClientException e) {
@@ -946,8 +964,8 @@ public class OpcuaService {
     try {
       JsonNode live = client.device(root.node_id());
       String on = text(live, "endpointUrl");
-      if (on == null || !sameServer(on, c.getEndpoint_url())) {
-        return;
+      if (on == null || !sameServer(on, c.getEndpoint_url()) || partsNotFinal(live)) {
+        return; // asked again at the next check
       }
       Map<String, JsonNode> infoOf = new HashMap<>();
       for (JsonNode part : live.path("parts")) {

@@ -80,8 +80,8 @@ public class SensorDiscoveryService {
 
   /**
    * How long a crawl waits, in all, for the server's type trees (read in the background by
-   * {@link TypeTrees}). Longer than a web request may wait, but bounded: Milo reads a tree with one
-   * Browse per type, which on a slow server takes minutes.
+   * {@link TypeTrees}). Longer than a web request may wait, but bounded: it can take long on a slow
+   * server.
    */
   static final Duration TYPE_TREE_WAIT = Duration.ofSeconds(15);
 

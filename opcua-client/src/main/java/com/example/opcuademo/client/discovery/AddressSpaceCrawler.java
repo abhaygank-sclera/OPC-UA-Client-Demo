@@ -167,9 +167,9 @@ final class AddressSpaceCrawler {
   private Map<String, List<String>> interfaces = Map.of();
 
   /**
-   * The server's type trees for one run. Each is null while it is not read: Milo reads a tree with
-   * one Browse per type and waits without a limit, which takes minutes on a slow server, so a run
-   * does not wait for them (see {@link TypeTrees}) and the next run uses them.
+   * The server's type trees for one run. Each is null while it is not read: that takes long on a slow
+   * server, so a run does not wait for them without a limit (see {@link TypeTrees}) and the next run
+   * uses them.
    *
    * @param objects without it, exclude-types matches the listed types only, not their subtypes
    * @param variables without it, detection rules match the exact VariableType only, and vendor

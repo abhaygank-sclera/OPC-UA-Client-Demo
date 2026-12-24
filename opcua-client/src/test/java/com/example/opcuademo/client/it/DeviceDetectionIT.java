@@ -13,6 +13,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import org.eclipse.milo.opcua.sdk.client.OpcUaClient;
+import org.eclipse.milo.opcua.sdk.client.typetree.ObjectTypeTreeBuilder;
+import org.eclipse.milo.opcua.sdk.core.typetree.ObjectTypeTree;
+import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -126,6 +130,27 @@ class DeviceDetectionIT {
     assertThat(info.get("device").get("name").asText()).isEqualTo("DemoPump");
     assertThat(info.get("device").get("type").asText()).isEqualTo("DemoPumpType");
     assertThat(info.get("device").get("partOf").isNull()).isTrue();
+  }
+
+  /** The client reads the ObjectTypes itself, with fewer requests; the tree must be the one Milo reads. */
+  @Test
+  void theObjectTypeTreeIsTheOneMiloReads() throws Exception {
+    await("connected").atMost(Duration.ofSeconds(60)).until(() -> connection.getState() == ConnectionState.CONNECTED);
+    OpcUaClient client = connection.getClient().orElseThrow();
+
+    Map<NodeId, String> milo = types(ObjectTypeTreeBuilder.build(client));
+
+    assertThat(milo).hasSizeGreaterThan(50);
+    assertThat(types(client.getObjectTypeTree())).isEqualTo(milo);
+  }
+
+  /** Each type with its name, supertype and whether it is abstract. */
+  private static Map<NodeId, String> types(ObjectTypeTree tree) {
+    Map<NodeId, String> types = new HashMap<>();
+    tree.getRoot().traverseNodes(node -> types.put(node.getValue().getNodeId(), node.getValue().getBrowseName()
+        + " of " + (node.getParent() == null ? null : node.getParent().getValue().getNodeId())
+        + (node.getValue().isAbstract() ? ", abstract" : "")));
+    return types;
   }
 
   private static Map<String, String> rules(JsonNode list) {
