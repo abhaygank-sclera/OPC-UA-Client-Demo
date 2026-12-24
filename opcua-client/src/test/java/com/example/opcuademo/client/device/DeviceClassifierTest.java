@@ -180,6 +180,24 @@ class DeviceClassifierTest {
   }
 
   @Test
+  void theOtherStandardObjectsOfDiAreGroupsAndNeverDevices() {
+    object(di(5001), OBJECTS); // DeviceSet
+    object("nsu=urn:plant;s=Valve7", di(5001));
+    variable("nsu=urn:plant;s=Valve7.Position", "nsu=urn:plant;s=Valve7");
+    object(di(15034), di(5001)); // DeviceFeatures is a child of DeviceSet, but not a device
+    property("nsu=urn:plant;s=Feature", di(15034));
+    object(di(6094), OBJECTS); // DeviceTopology, with the Property the standard gives it
+    property(di(6095), di(6094)); // OnlineAccess
+    object(di(6078), OBJECTS); // NetworkSet
+    property("nsu=urn:plant;s=NetworkCount", di(6078));
+
+    DeviceIndex index = build();
+
+    assertThat(rules(index)).containsExactlyInAnyOrderEntriesOf(Map.of("nsu=urn:plant;s=Valve7", "ENTRY_POINT"));
+    assertThat(index.variablesOutsideDevices()).isEqualTo(3);
+  }
+
+  @Test
   void machineryMachinesAndNameplateInterfacesFindDevicesAndTheIdentificationAddInIsPartOfTheMachine() {
     String machines = machinery(1001);
     add(machines, "Object", "FolderType", "i=61", "Organizes", List.of(), OBJECTS);

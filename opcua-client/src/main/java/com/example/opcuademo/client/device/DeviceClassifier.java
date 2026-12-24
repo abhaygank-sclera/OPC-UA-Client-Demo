@@ -36,6 +36,12 @@ public final class DeviceClassifier {
   static final String DI_DEVICE_SET = di(5001);
   static final String MACHINERY_MACHINES = machinery(1001);
 
+  /**
+   * DI's other standard Objects: DeviceFeatures (a child of DeviceSet), NetworkSet and DeviceTopology.
+   * They group nodes or describe the server; what they own themselves belongs to no device.
+   */
+  static final Set<String> DI_GROUPS = Set.of(di(15034), di(6078), di(6094));
+
   /** DI ComponentType: the supertype of DeviceType, SoftwareType and vendor device types. */
   static final String DI_COMPONENT_TYPE = di(15063);
 
@@ -260,10 +266,13 @@ public final class DeviceClassifier {
     return CONTAINERS.contains(DeviceIndex.name(object));
   }
 
-  /** DI DeviceSet, Machinery Machines, or an Object named so directly below Objects: groups, never devices. */
+  /**
+   * DI DeviceSet, Machinery Machines, or an Object named so directly below Objects, and DI's other
+   * standard Objects: groups, never devices.
+   */
   boolean isEntryPoint(NodeSummary object, Map<String, NodeSummary> byId) {
     return DI_DEVICE_SET.equals(object.nodeId()) || MACHINERY_MACHINES.equals(object.nodeId())
-        || isEntryPointByName(object);
+        || DI_GROUPS.contains(object.nodeId()) || isEntryPointByName(object);
   }
 
   private static boolean isEntryPointByName(NodeSummary object) {
