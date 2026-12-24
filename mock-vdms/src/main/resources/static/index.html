@@ -888,7 +888,11 @@ async function readClient(f, prefill) {
   }
   render();
 }
-/** After a reconnect: until the client is connected with these settings. */
+/**
+ * After a reconnect: until the client is connected with these settings. One failed try is not the end: the client
+ * tries again by itself (a slow server often answers the second time), so its error is shown while waiting. Only when
+ * it has given up (DISCONNECTED: no endpoint matches the settings) is there nothing to wait for.
+ */
 async function waitConnected(f, settings) {
   const started = Date.now();
   for (;;) {
@@ -899,9 +903,10 @@ async function waitConnected(f, settings) {
       && cl.user_token_type === settings.user_token_type && (settings.user_token_type !== 'UserName' || cl.username === settings.username);
     if (cl.connected && matches) { f.client = cl; return; }
     const waited = Date.now() - started;
-    if (cl.error && waited > 5000) throw new Error('The OPC UA client could not connect: ' + cl.error);
+    if (matches && cl.error && cl.state === 'DISCONNECTED') throw new Error('The OPC UA client could not connect: ' + cl.error);
     if (waited > 45000) throw new Error('The OPC UA client did not connect within 45 s' + (cl.error ? ': ' + cl.error : ''));
-    f.progress = `The OPC UA client is ${String(cl.state || 'connecting').toLowerCase()}… (${Math.round(waited / 1000)} s)`;
+    f.progress = `The OPC UA client is ${String(cl.state || 'connecting').toLowerCase()}… (${Math.round(waited / 1000)} s)`
+      + (matches && cl.error ? ` The last try failed, it is trying again: ${cl.error}` : '');
     render();
   }
 }
